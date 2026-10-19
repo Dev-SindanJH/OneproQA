@@ -183,11 +183,13 @@
     }
 
     // 현재 검수 버전의 작성 기간(script.js 의 qaVersionRanges)에 들어오는 요약 데이터
+    // 진행 중인 검수 회차가 없으면(currentAppVersion 은 기본값 '3.0.0') 가장 최신 버전을 쓴다
     function logsInCurrentVersion() {
-        const version = typeof currentAppVersion !== 'undefined' ? currentAppVersion : '';
         const ranges = typeof qaVersionRanges !== 'undefined' ? qaVersionRanges : [];
-        const range = ranges.find(r => r.version === version);
+        const qaVersion = typeof currentQAInfo !== 'undefined' ? currentQAInfo?.version : null;
+        const range = (qaVersion && ranges.find(r => r.version === qaVersion)) || ranges[ranges.length - 1];
         if (!range || typeof globalLogs === 'undefined') return null;
+        const version = range.version;
 
         const from = range.from ? Date.parse(range.from) : -Infinity;
         const to = range.to ? Date.parse(range.to) : Infinity;
