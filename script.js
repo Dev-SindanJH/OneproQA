@@ -361,6 +361,11 @@ function showSection(sectionId) {
         loadApiCatalog(false);
     }
 
+    // 접속 분석 탭 진입 시 로드·다시 그리기 (ga-analytics.js)
+    if (sectionId === 'analytics' && typeof loadGaAnalytics === 'function') {
+        loadGaAnalytics(false);
+    }
+
     // 모바일에서 섹션 전환 시 사이드바 자동 닫기
     if (window.innerWidth < 768) {
         const sidebar = document.getElementById('sidebar');

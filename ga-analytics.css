@@ -1,0 +1,107 @@
+/* =====================================================================
+ * 접속 분석 탭 (ga-analytics.js)
+ * 라이트 기본값 + html[data-theme="dark"] 덮어쓰기 — theme-glass.css 규칙을 따른다
+ * 계열 색은 검증된 범주형 팔레트 1~4번 (파랑·주황·청록·노랑), 다크는 다크용 단계
+ * ===================================================================== */
+
+#analytics {
+    --ga-s1: #2a78d6;
+    --ga-s2: #eb6834;
+    --ga-s3: #1baf7a;
+    --ga-s4: #eda100;
+    --ga-surface: #f7f8fb;
+    --ga-grid: rgba(15, 23, 42, 0.08);
+    --ga-text: #0F172A;
+    --ga-text-2: #5B6475;
+    --ga-band: rgba(39, 67, 242, 0.06);
+}
+html[data-theme="dark"] #analytics {
+    --ga-s1: #3987e5;
+    --ga-s2: #d95926;
+    --ga-s3: #199e70;
+    --ga-s4: #c98500;
+    --ga-surface: #10131a;
+    --ga-grid: rgba(255, 255, 255, 0.08);
+    --ga-text: #E8ECF4;
+    --ga-text-2: #8A93A6;
+    --ga-band: rgba(255, 255, 255, 0.05);
+}
+
+/* 출처 배지 */
+.ga-badge { display: inline-flex; align-items: center; padding: 2px 9px; border-radius: 999px; font-size: 11px; font-weight: 800; white-space: nowrap; border: 1px solid transparent; }
+.ga-badge-sample  { background: #fffbeb; color: #92400e; border-color: #fcd34d; }
+.ga-badge-live    { background: #eff6ff; color: #1d4ed8; border-color: #bfdbfe; }
+.ga-badge-success { background: #ecfdf5; color: #047857; border-color: #a7f3d0; margin-left: 4px; }
+.ga-badge-error   { background: #fef2f2; color: #b91c1c; border-color: #fca5a5; margin-left: 4px; }
+.ga-badge-running { background: #f1f5f9; color: #475569; border-color: #cbd5e1; margin-left: 4px; }
+html[data-theme="dark"] .ga-badge-sample  { background: rgba(245,158,11,.14); color: #fcd34d; border-color: rgba(245,158,11,.45); }
+html[data-theme="dark"] .ga-badge-live    { background: rgba(59,130,246,.14); color: #93c5fd; border-color: rgba(59,130,246,.45); }
+html[data-theme="dark"] .ga-badge-success { background: rgba(16,185,129,.14); color: #6ee7b7; border-color: rgba(16,185,129,.45); }
+html[data-theme="dark"] .ga-badge-error   { background: rgba(239,68,68,.16); color: #fca5a5; border-color: rgba(239,68,68,.5); }
+html[data-theme="dark"] .ga-badge-running { background: rgba(148,163,184,.14); color: #cbd5e1; border-color: rgba(148,163,184,.4); }
+.ga-run-error { color: #b91c1c; max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+html[data-theme="dark"] .ga-run-error { color: #fca5a5; }
+
+/* 지표 타일 */
+.ga-kpi-label { font-size: 12px; font-weight: 700; color: var(--ga-text-2); }
+.ga-kpi-value { font-size: 26px; font-weight: 800; color: var(--ga-text); line-height: 1.25; margin-top: 2px; font-variant-numeric: tabular-nums; }
+.ga-kpi-sub   { font-size: 12px; color: var(--ga-text-2); margin-top: 2px; }
+.ga-unit { font-size: 14px; font-weight: 700; margin-left: 2px; color: var(--ga-text-2); }
+.ga-version-card { border: 1px solid var(--ga-grid); border-radius: 12px; padding: 14px 16px; }
+
+/* 카드 머리 */
+.ga-card-title { font-size: 15px; font-weight: 800; color: var(--ga-text); }
+.ga-card-desc  { font-size: 12px; color: var(--ga-text-2); margin-top: 2px; }
+
+/* 범례 */
+.ga-legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12px; font-weight: 700; color: var(--ga-text-2); }
+.ga-legend-item { display: inline-flex; align-items: center; gap: 6px; }
+.ga-legend-key { display: inline-block; width: 14px; height: 3px; border-radius: 2px; margin-right: 6px; vertical-align: middle; }
+.ga-legend-item .ga-legend-key { margin-right: 0; }
+
+/* 차트 */
+.ga-chart { width: 100%; min-height: 120px; }
+.ga-svg { display: block; overflow: visible; font-family: inherit; }
+.ga-grid { stroke: var(--ga-grid); stroke-width: 1; shape-rendering: crispEdges; }
+.ga-tick { fill: var(--ga-text-2); font-size: 11px; font-variant-numeric: tabular-nums; }
+.ga-tick-strong { fill: var(--ga-text); font-weight: 800; }
+.ga-line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.ga-dot { stroke: var(--ga-surface); stroke-width: 2; }
+.ga-cross { stroke: var(--ga-text-2); stroke-width: 1; opacity: .5; }
+.ga-band { fill: var(--ga-band); }
+.ga-band-label { fill: var(--ga-text-2); font-size: 11px; font-weight: 800; }
+.ga-end-label { fill: var(--ga-text); font-size: 12px; font-weight: 700; }
+.ga-value-label { fill: var(--ga-text); font-size: 11px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.ga-bar { transition: opacity .12s; }
+.ga-bar.ga-dim { opacity: .4; }
+.ga-hit { cursor: crosshair; }
+.ga-cell-empty { fill: var(--ga-grid); }
+.ga-cell { cursor: default; }
+
+.ga-heat-legend { display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--ga-text-2); font-variant-numeric: tabular-nums; }
+.ga-heat-scale { display: inline-block; width: 140px; height: 8px; border-radius: 4px; }
+
+.ga-placeholder { padding: 40px 16px; text-align: center; font-size: 13px; color: var(--ga-text-2); border: 1px dashed var(--ga-grid); border-radius: 12px; }
+
+/* 툴팁 (body에 붙음) */
+.ga-tooltip {
+    position: fixed; z-index: 80; display: none; pointer-events: none; min-width: 160px;
+    padding: 10px 12px; border-radius: 10px; font-size: 12px;
+    background: rgba(255, 255, 255, .97); color: #0F172A; border: 1px solid rgba(15, 23, 42, .1);
+    box-shadow: 0 8px 24px rgba(15, 23, 42, .14);
+}
+html[data-theme="dark"] .ga-tooltip { background: rgba(16, 20, 29, .97); color: #E8ECF4; border-color: rgba(255, 255, 255, .12); box-shadow: 0 12px 32px rgba(0, 0, 0, .45); }
+.ga-tt-title { font-weight: 800; margin-bottom: 6px; }
+.ga-tt-row { display: flex; justify-content: space-between; gap: 16px; line-height: 1.7; }
+.ga-tt-row > span { color: #5B6475; display: inline-flex; align-items: center; }
+html[data-theme="dark"] .ga-tt-row > span { color: #8A93A6; }
+.ga-tt-row b { font-variant-numeric: tabular-nums; }
+
+/* 표 보기 */
+.ga-table th { font-size: 12px; font-weight: 700; color: var(--ga-text-2); padding: 8px 12px; border-bottom: 1px solid var(--ga-grid); text-align: left; }
+.ga-table th.text-right { text-align: right; }
+.ga-table td { padding: 7px 12px; border-bottom: 1px solid var(--ga-grid); color: var(--ga-text); font-variant-numeric: tabular-nums; }
+.ga-row-weekend td { background: var(--ga-band); }
+.ga-details > summary { cursor: pointer; font-size: 12px; font-weight: 700; color: var(--ga-text-2); list-style: none; }
+.ga-details > summary::-webkit-details-marker { display: none; }
+.ga-details[open] > summary .fa-chevron-down { transform: rotate(180deg); }

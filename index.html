@@ -28,6 +28,7 @@
     }
     </script>
     <link rel="stylesheet" href="tug-of-war.css">
+    <link rel="stylesheet" href="ga-analytics.css">
 </head>
 <body class="bg-gray-50 font-sans text-gray-900">
     <div class="app-backdrop" aria-hidden="true"></div>
@@ -65,6 +66,10 @@
                 <button onclick="showSection('apicatalog')" id="nav-apicatalog" class="nav-item" title="API 호출 지도">
                     <i class="fas fa-route nav-icon" aria-hidden="true"></i>
                     <span class="nav-label">API 호출 지도</span>
+                </button>
+                <button onclick="showSection('analytics')" id="nav-analytics" class="nav-item" title="접속 분석">
+                    <i class="fas fa-chart-line nav-icon" aria-hidden="true"></i>
+                    <span class="nav-label">접속 분석</span>
                 </button>
                 <button onclick="showSection('masterdata')" id="nav-masterdata" class="nav-item" title="마스터 데이터">
                     <i class="fas fa-database nav-icon" aria-hidden="true"></i>
@@ -692,6 +697,87 @@
                     <div id="ac-api-view"></div>
                     <div id="ac-scene-view" class="hidden"></div>
                     <div id="ac-map-view" class="hidden"></div>
+                </div>
+            </section>
+
+            <!-- 접속 분석: GA4 활성 사용자 집계 (ga-analytics.js, 데이터 ga_* 테이블). DB가 비면 분석 문서 요약값을 샘플로 표시 -->
+            <section id="analytics" class="section">
+                <div class="flex flex-col lg:flex-row justify-between items-start lg:items-center mb-6 gap-4">
+                    <div>
+                        <h2 class="text-2xl font-bold mb-1 text-slate-800">접속 분석</h2>
+                        <p class="text-sm text-gray-500">GA4 활성 사용자를 시간대·요일·앱 버전별로 봅니다. 매일 수집된 집계를 Supabase에서 읽어옵니다.</p>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-2">
+                        <select id="ga-range" onchange="onGaRangeChange()" class="filter-select" title="조회 기간 (가장 최근 수집일 기준)">
+                            <option value="14">최근 14일</option>
+                            <option value="28" selected>최근 28일</option>
+                            <option value="90">최근 90일</option>
+                            <option value="180">최근 180일</option>
+                            <option value="all">전체</option>
+                        </select>
+                        <button onclick="loadGaAnalytics(true)" class="bg-emerald-600 text-white px-4 py-2 rounded-lg text-sm font-bold hover:bg-emerald-700 shadow-md transition">
+                            <i class="fas fa-sync-alt mr-2"></i>새로고침
+                        </button>
+                    </div>
+                </div>
+
+                <div id="ga-loading" class="bg-white rounded-xl border border-gray-100 shadow-sm p-16 text-center text-gray-400 hidden">
+                    <i class="fas fa-spinner fa-spin text-2xl mb-3 block"></i>접속 분석 데이터를 불러오는 중...
+                </div>
+                <div id="ga-empty" class="bg-white rounded-xl border border-gray-100 shadow-sm p-16 text-center text-gray-500 hidden"></div>
+
+                <div id="ga-content" class="hidden">
+                    <div id="ga-source-bar" class="bg-white rounded-xl border border-gray-100 shadow-sm px-5 py-3 mb-4 flex flex-wrap gap-x-4 gap-y-1 items-center text-xs text-slate-500"></div>
+
+                    <div id="ga-kpis" class="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-5"></div>
+
+                    <div class="bg-white rounded-xl border border-gray-100 shadow-sm p-5 mb-5">
+                        <div class="flex flex-wrap justify-between items-start gap-3 mb-3">
+                            <div>
+                                <div class="ga-card-title">시간대별 평균 활성 사용자</div>
+                                <div class="ga-card-desc">평일·주말 각각, 해당 날짜들의 같은 시간대 활성 사용자 평균</div>
+                            </div>
+                            <div class="ga-legend">
+                                <span class="ga-legend-item"><span class="ga-legend-key" style="background:var(--ga-s1)"></span>평일</span>
+                                <span class="ga-legend-item"><span class="ga-legend-key" style="background:var(--ga-s2)"></span>주말</span>
+                            </div>
+                        </div>
+                        <div id="ga-chart-hourly" class="ga-chart"></div>
+                    </div>
+
+                    <div class="bg-white rounded-xl border border-gray-100 shadow-sm p-5 mb-5">
+                        <div class="flex flex-wrap justify-between items-start gap-3 mb-3">
+                            <div>
+                                <div class="ga-card-title">요일 × 시간대 평균 활성 사용자</div>
+                                <div class="ga-card-desc">진할수록 접속이 많은 시간. 시간은 GA 속성 시간대 기준</div>
+                            </div>
+                            <div id="ga-heat-legend" class="ga-heat-legend"></div>
+                        </div>
+                        <div id="ga-chart-heat" class="ga-chart"></div>
+                    </div>
+
+                    <div class="bg-white rounded-xl border border-gray-100 shadow-sm p-5 mb-5">
+                        <div class="mb-3">
+                            <div class="ga-card-title">날짜별 하루 활성 사용자</div>
+                            <div class="ga-card-desc">하루 고유 사용자 수(시간대 합이 아님). 막대에 마우스를 올리면 19시 접속자와 비율을 볼 수 있습니다.</div>
+                        </div>
+                        <div id="ga-chart-daily" class="ga-chart"></div>
+                        <details class="ga-details mt-3">
+                            <summary><i class="fas fa-chevron-down mr-1 text-[10px]"></i>표로 보기</summary>
+                            <div id="ga-daily-table" class="mt-2 overflow-x-auto"></div>
+                        </details>
+                    </div>
+
+                    <div class="bg-white rounded-xl border border-gray-100 shadow-sm p-5 mb-5">
+                        <div class="flex flex-wrap justify-between items-start gap-3 mb-3">
+                            <div>
+                                <div class="ga-card-title">앱 버전별 평균 참여 시간</div>
+                                <div id="ga-version-note" class="ga-card-desc"></div>
+                            </div>
+                            <div id="ga-version-legend" class="ga-legend"></div>
+                        </div>
+                        <div id="ga-chart-version" class="ga-chart"></div>
+                    </div>
                 </div>
             </section>
 
@@ -1456,5 +1542,6 @@
     <script src="api-catalog.js"></script>
     <script src="api-map.js"></script>
     <script src="tug-of-war.js"></script>
+    <script src="ga-analytics.js"></script>
 </body>
 </html>
