@@ -1,0 +1,122 @@
+/* =====================================================================
+ * 텐텐팡팡 티어 분포 카드 (maketen-tier.js) — 랭킹 탭
+ * 라이트 기본값 + html[data-theme="dark"] 덮어쓰기 — theme-glass.css 규칙을 따른다
+ * 티어 색은 validate_palette.js 로 라이트/다크 각각 6개 검사 통과한 값
+ * ===================================================================== */
+
+#mk-tier-card {
+    --mk-BRONZE: #a8612b;
+    --mk-SILVER: #5f7cc2;
+    --mk-GOLD: #b88200;
+    --mk-PLATINUM: #14917d;
+    --mk-DIAMOND: #6a4ad8;
+    --mk-surface: #f7f8fb;
+    --mk-grid: rgba(15, 23, 42, 0.08);
+    --mk-track: rgba(15, 23, 42, 0.05);
+    --mk-text: #0F172A;
+    --mk-text-2: #5B6475;
+    --mk-me: #0F172A;
+}
+html[data-theme="dark"] #mk-tier-card {
+    --mk-BRONZE: #c27a40;
+    --mk-SILVER: #6f8ad6;
+    --mk-GOLD: #b08000;
+    --mk-PLATINUM: #1c9e88;
+    --mk-DIAMOND: #8a6cf0;
+    --mk-surface: #10131a;
+    --mk-grid: rgba(255, 255, 255, 0.08);
+    --mk-track: rgba(255, 255, 255, 0.05);
+    --mk-text: #E8ECF4;
+    --mk-text-2: #8A93A6;
+    --mk-me: #E8ECF4;
+}
+
+/* 머리 */
+.mk-title { font-size: 16px; font-weight: 800; color: var(--mk-text); }
+.mk-desc  { font-size: 12px; color: var(--mk-text-2); margin-top: 2px; }
+.mk-meta  { font-size: 11px; color: var(--mk-text-2); font-variant-numeric: tabular-nums; }
+
+/* 지표 타일 */
+.mk-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 768px) { .mk-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.mk-kpi { border: 1px solid var(--mk-grid); border-radius: 12px; padding: 12px 14px; min-width: 0; }
+.mk-kpi-label { font-size: 12px; font-weight: 700; color: var(--mk-text-2); }
+.mk-kpi-value { font-size: 24px; font-weight: 800; color: var(--mk-text); line-height: 1.25; margin-top: 2px; font-variant-numeric: tabular-nums; }
+.mk-kpi-sub   { font-size: 12px; color: var(--mk-text-2); margin-top: 2px; }
+.mk-unit { font-size: 13px; font-weight: 700; margin-left: 2px; color: var(--mk-text-2); }
+
+/* 섹션 머리 */
+.mk-sub-title { font-size: 13px; font-weight: 800; color: var(--mk-text); }
+.mk-sub-desc  { font-size: 11px; color: var(--mk-text-2); }
+
+/* 티어 막대 (가로) */
+.mk-tier-rows { display: flex; flex-direction: column; gap: 10px; }
+.mk-tier-row { display: grid; grid-template-columns: 112px minmax(0, 1fr) 128px; align-items: center; gap: 12px; padding: 4px 6px; margin: -4px -6px; border-radius: 8px; cursor: default; transition: background-color .12s; }
+.mk-tier-row:hover { background: var(--mk-track); }
+@media (max-width: 640px) { .mk-tier-row { grid-template-columns: 88px minmax(0, 1fr) 96px; gap: 8px; } }
+.mk-tier-name  { display: flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 800; color: var(--mk-text); }
+.mk-tier-key   { width: 10px; height: 10px; border-radius: 3px; flex: none; }
+.mk-tier-range { font-size: 11px; color: var(--mk-text-2); font-variant-numeric: tabular-nums; margin-top: 1px; padding-left: 17px; }
+.mk-tier-track { position: relative; height: 22px; background: var(--mk-track); border-radius: 4px; overflow: hidden; }
+.mk-tier-fill  { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 0 4px 4px 0; min-width: 2px; transition: width .5s cubic-bezier(.2,.8,.2,1); }
+.mk-tier-val   { text-align: right; font-variant-numeric: tabular-nums; }
+.mk-tier-count { font-size: 13px; font-weight: 800; color: var(--mk-text); }
+.mk-tier-pct   { font-size: 11px; color: var(--mk-text-2); margin-left: 4px; }
+
+/* 100% 비율 띠 */
+.mk-strip { display: flex; gap: 2px; height: 10px; border-radius: 4px; overflow: hidden; }
+.mk-strip > span { display: block; height: 100%; min-width: 2px; }
+
+/* 히스토그램 */
+.mk-chart { width: 100%; min-height: 220px; }
+.mk-svg { display: block; overflow: visible; font-family: inherit; }
+.mk-grid { stroke: var(--mk-grid); stroke-width: 1; shape-rendering: crispEdges; }
+.mk-axis { stroke: var(--mk-text-2); stroke-width: 1; opacity: .5; shape-rendering: crispEdges; }
+.mk-tick { fill: var(--mk-text-2); font-size: 11px; font-variant-numeric: tabular-nums; }
+.mk-boundary { stroke: var(--mk-text-2); stroke-width: 1; stroke-dasharray: 3 3; opacity: .55; }
+.mk-boundary-label { fill: var(--mk-text); font-size: 11px; font-weight: 800; }
+.mk-boundary-sub { fill: var(--mk-text-2); font-size: 10px; font-variant-numeric: tabular-nums; }
+.mk-bar { transition: opacity .12s; }
+.mk-bar.mk-dim { opacity: .35; }
+.mk-value-label { fill: var(--mk-text); font-size: 11px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.mk-me-line { stroke: var(--mk-me); stroke-width: 2; }
+.mk-me-label { fill: var(--mk-me); font-size: 11px; font-weight: 800; }
+.mk-hit { cursor: crosshair; }
+
+/* 토글 */
+.mk-seg { display: inline-flex; border: 1px solid var(--mk-grid); border-radius: 8px; overflow: hidden; }
+.mk-seg button { font-size: 11px; font-weight: 700; padding: 4px 10px; color: var(--mk-text-2); background: transparent; }
+.mk-seg button.active { background: var(--mk-track); color: var(--mk-text); }
+
+/* 툴팁 */
+.mk-tooltip {
+    position: fixed; z-index: 80; display: none; pointer-events: none; min-width: 170px;
+    padding: 10px 12px; border-radius: 10px; font-size: 12px;
+    background: rgba(255, 255, 255, .97); color: #0F172A; border: 1px solid rgba(15, 23, 42, .1);
+    box-shadow: 0 8px 24px rgba(15, 23, 42, .14);
+}
+html[data-theme="dark"] .mk-tooltip { background: rgba(16, 20, 29, .97); color: #E8ECF4; border-color: rgba(255, 255, 255, .12); box-shadow: 0 12px 32px rgba(0, 0, 0, .45); }
+.mk-tt-title { font-weight: 800; margin-bottom: 6px; display: flex; align-items: center; gap: 6px; }
+.mk-tt-row { display: flex; justify-content: space-between; gap: 16px; line-height: 1.7; }
+.mk-tt-row > span { color: #5B6475; }
+html[data-theme="dark"] .mk-tt-row > span { color: #8A93A6; }
+.mk-tt-row b { font-variant-numeric: tabular-nums; }
+
+/* 표 보기 */
+.mk-details > summary { cursor: pointer; font-size: 12px; font-weight: 700; color: var(--mk-text-2); list-style: none; }
+.mk-details > summary::-webkit-details-marker { display: none; }
+.mk-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.mk-table th { font-weight: 700; color: var(--mk-text-2); padding: 8px 12px; border-bottom: 1px solid var(--mk-grid); text-align: left; }
+.mk-table td { padding: 7px 12px; border-bottom: 1px solid var(--mk-grid); color: var(--mk-text); font-variant-numeric: tabular-nums; }
+.mk-table .r { text-align: right; }
+
+/* 진행 표시 */
+.mk-progress { height: 3px; border-radius: 2px; background: var(--mk-track); overflow: hidden; }
+.mk-progress > span { display: block; height: 100%; background: var(--mk-SILVER); transition: width .2s; }
+
+/* 싱글 모드 — 계열 하나라 한 색 (접속 분석 탭과 같은 검증 팔레트 1번) */
+#mk-tier-card { --mk-single: #2a78d6; }
+html[data-theme="dark"] #mk-tier-card { --mk-single: #3987e5; }
+
+/* 모드 전환 */
+.mk-seg-lg button { font-size: 13px; padding: 7px 14px; }

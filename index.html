@@ -29,6 +29,7 @@
     </script>
     <link rel="stylesheet" href="tug-of-war.css">
     <link rel="stylesheet" href="ga-analytics.css">
+    <link rel="stylesheet" href="maketen-tier.css">
 </head>
 <body class="bg-gray-50 font-sans text-gray-900">
     <div class="app-backdrop" aria-hidden="true"></div>
@@ -523,6 +524,118 @@
                         <button onclick="loadRankingData()" class="bg-emerald-600 text-white px-4 py-2 rounded-lg text-sm font-bold hover:bg-emerald-700 shadow-md transition">
                             <i class="fas fa-sync-alt mr-2"></i>새로고침
                         </button>
+                    </div>
+                </div>
+
+                <!-- 텐텐팡팡 랭킹 분포: 랭크 매치 티어 / 싱글 점수 (maketen-tier.js) -->
+                <div id="mk-tier-card" class="bg-white rounded-xl shadow-sm border border-gray-100 p-5 mb-6">
+                    <div class="flex flex-col md:flex-row md:items-start justify-between gap-3 mb-4">
+                        <div>
+                            <p class="mk-title"><i class="fas fa-ranking-star mr-2" style="color:var(--mk-GOLD)"></i>텐텐팡팡 랭킹 분포</p>
+                            <p class="mk-desc">랭킹 전원을 받아 집계합니다. 랭크 매치는 프로필 API의 <code>tierRanges</code> 구간별, 싱글은 이번 달 최고점수·콤보 기준.</p>
+                            <p id="mk-meta" class="mk-meta mt-1"></p>
+                        </div>
+                        <div class="flex flex-wrap items-center gap-2">
+                            <div id="mk-mode" class="mk-seg mk-seg-lg" role="group" aria-label="모드">
+                                <button data-mode="ranked" class="active" onclick="switchMakeTenMode('ranked')"><i class="fas fa-trophy mr-1.5"></i>랭크 매치</button>
+                                <button data-mode="single" onclick="switchMakeTenMode('single')"><i class="fas fa-user mr-1.5"></i>싱글</button>
+                            </div>
+                            <select id="mk-country" onchange="changeMakeTenTierCountry(this.value)" class="bg-gray-50 border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400">
+                                <option value="ALL">전체 국가</option>
+                            </select>
+                            <button id="mk-reload-btn" onclick="loadMakeTenStats()" class="bg-slate-700 text-white px-4 py-2 rounded-lg text-sm font-bold hover:bg-slate-800 shadow-md transition disabled:opacity-50">
+                                <i class="fas fa-sync-alt mr-2"></i>다시 집계
+                            </button>
+                        </div>
+                    </div>
+
+                    <div id="mk-progress" class="mk-progress mb-2 hidden"><span id="mk-progress-fill"></span></div>
+                    <p id="mk-status" class="text-xs mb-2" style="color:var(--mk-text-2)"></p>
+                    <div id="mk-error" class="bg-red-50 border border-red-200 text-red-600 rounded-xl p-4 text-sm hidden"></div>
+
+                    <div id="mk-body" class="hidden">
+                        <div id="mk-kpis" class="mk-kpis mb-5"></div>
+
+                        <div class="grid grid-cols-1 xl:grid-cols-5 gap-6">
+                            <div class="xl:col-span-2">
+                                <div class="flex items-baseline justify-between mb-2">
+                                    <p class="mk-sub-title">티어별 인원</p>
+                                    <p class="mk-sub-desc">막대 길이 = 인원</p>
+                                </div>
+                                <div id="mk-strip" class="mk-strip mb-4" aria-hidden="true"></div>
+                                <div id="mk-tier-rows" class="mk-tier-rows"></div>
+                            </div>
+                            <div class="xl:col-span-3 min-w-0">
+                                <div class="flex flex-wrap items-baseline justify-between gap-2 mb-2">
+                                    <div>
+                                        <p class="mk-sub-title">포인트 분포</p>
+                                        <p id="mk-hist-desc" class="mk-sub-desc"></p>
+                                    </div>
+                                    <div class="mk-seg mk-scale" role="group" aria-label="세로축 스케일">
+                                        <button data-scale="linear" class="active" onclick="setMakeTenTierScale('linear')">선형</button>
+                                        <button data-scale="log" onclick="setMakeTenTierScale('log')">로그</button>
+                                    </div>
+                                </div>
+                                <div id="mk-hist" class="mk-chart"></div>
+                            </div>
+                        </div>
+
+                        <p id="mk-mismatch" class="text-xs mt-3"></p>
+
+                        <details class="mk-details mt-4">
+                            <summary><i class="fas fa-table mr-1.5"></i>표로 보기</summary>
+                            <div class="overflow-x-auto mt-2">
+                                <table class="mk-table">
+                                    <thead><tr><th>티어</th><th>구간 (tierRanges)</th><th class="r">인원</th><th class="r">비율</th><th class="r">이 티어 이상</th><th class="r">실제 포인트 범위</th></tr></thead>
+                                    <tbody id="mk-table-body"></tbody>
+                                </table>
+                            </div>
+                        </details>
+                    </div>
+
+                    <div id="mk-single-body" class="hidden">
+                        <div id="mk-single-kpis" class="mk-kpis mb-5"></div>
+
+                        <div class="grid grid-cols-1 xl:grid-cols-5 gap-6">
+                            <div class="xl:col-span-2">
+                                <div class="flex items-baseline justify-between mb-3">
+                                    <p class="mk-sub-title">상위 % 컷</p>
+                                    <p class="mk-sub-desc">막대 길이 = 컷 점수 (최고점 대비)</p>
+                                </div>
+                                <div id="mk-cut-rows" class="mk-tier-rows"></div>
+                            </div>
+                            <div class="xl:col-span-3 min-w-0">
+                                <div class="flex flex-wrap items-baseline justify-between gap-2 mb-2">
+                                    <div>
+                                        <p class="mk-sub-title">이번 달 최고점수 분포</p>
+                                        <p id="mk-single-hist-desc" class="mk-sub-desc"></p>
+                                    </div>
+                                    <div class="mk-seg mk-scale" role="group" aria-label="세로축 스케일">
+                                        <button data-scale="linear" class="active" onclick="setMakeTenTierScale('linear')">선형</button>
+                                        <button data-scale="log" onclick="setMakeTenTierScale('log')">로그</button>
+                                    </div>
+                                </div>
+                                <div id="mk-single-hist" class="mk-chart"></div>
+                            </div>
+                        </div>
+
+                        <div class="mt-6">
+                            <p class="mk-sub-title">최고점수 판의 콤보 분포</p>
+                            <p id="mk-combo-desc" class="mk-sub-desc mb-2"></p>
+                            <div id="mk-combo-hist" class="mk-chart" style="min-height:200px"></div>
+                        </div>
+
+                        <div id="mk-single-checks" class="text-xs mt-3 space-y-1"></div>
+
+                        <details class="mk-details mt-4">
+                            <summary><i class="fas fa-table mr-1.5"></i>표로 보기</summary>
+                            <div class="overflow-x-auto mt-2">
+                                <table class="mk-table">
+                                    <thead><tr><th>구간</th><th class="r">컷 순위</th><th class="r">컷 점수</th><th class="r">이 점수 이상 (동점 포함)</th></tr></thead>
+                                    <tbody id="mk-single-table-body"></tbody>
+                                </table>
+                            </div>
+                        </details>
                     </div>
                 </div>
 
@@ -1543,5 +1656,6 @@
     <script src="api-map.js"></script>
     <script src="tug-of-war.js"></script>
     <script src="ga-analytics.js"></script>
+    <script src="maketen-tier.js"></script>
 </body>
 </html>
