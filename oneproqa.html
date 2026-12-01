@@ -358,7 +358,7 @@
                     </div>
                     <div>
                         <label class="block text-[10px] font-black text-slate-400 uppercase mb-1">검수 내용</label>
-                        <textarea id="write-desc" oninput="checkSimilarIssues(this.value)" class="w-full h-48 bg-gray-50 border border-gray-200 rounded-lg p-3 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400 resize-none leading-relaxed" placeholder="검수 내용을 작성해 주세요."></textarea>
+                        <textarea id="write-desc" oninput="onWriteDescChanged()" class="w-full h-48 bg-gray-50 border border-gray-200 rounded-lg p-3 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400 resize-none leading-relaxed" placeholder="검수 내용을 작성해 주세요."></textarea>
                     </div>
                     <div>
                         <label class="block text-[10px] font-black text-slate-400 uppercase mb-1 tracking-widest">이미지 추가</label>
@@ -390,8 +390,14 @@
         </div>
         <div class="p-6 bg-white space-y-3">
             <label class="block text-[10px] font-black text-slate-400 uppercase tracking-widest">수정할 내용</label>
-            <textarea id="edit-desc-text" class="w-full h-32 bg-gray-50 border border-gray-200 rounded-lg p-4 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400 resize-none leading-relaxed"></textarea>
+            <textarea id="edit-desc-text" oninput="onEditDescChanged()" class="w-full h-32 bg-gray-50 border border-gray-200 rounded-lg p-4 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400 resize-none leading-relaxed"></textarea>
             <input type="hidden" id="edit-desc-log-id">
+            <div id="edit-dup-area" class="hidden">
+                <h4 class="text-[10px] font-black text-indigo-500 uppercase mb-2 tracking-widest flex items-center">
+                    <span class="bg-indigo-100 text-indigo-600 px-1.5 py-0.5 rounded mr-2">AI</span> 같은 문제 검수가 이미 있어요
+                </h4>
+                <div id="edit-dup-list" class="space-y-3 max-h-72 overflow-y-auto"></div>
+            </div>
         </div>
         <div class="p-5 bg-slate-50 border-t flex justify-end gap-3">
             <button onclick="closeModal('editDescModal')" class="bg-slate-200 text-slate-600 px-5 py-2 rounded-xl font-bold hover:bg-slate-300 transition text-sm">취소</button>

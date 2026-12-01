@@ -401,7 +401,11 @@ function closeModal(id) {
         document.getElementById('write-scene-input').value = '';
         document.getElementById('write-desc').value = '';
         document.getElementById('write-image').value = '';
-        document.getElementById('similar-list').innerHTML = '<p class="text-xs text-slate-400 italic text-center py-10">내용을 입력하면 유사한 항목을 찾습니다.</p>';
+        resetWriteDupState();
+    }
+
+    if (id === 'editDescModal') {
+        resetEditDupState();
     }
 
     if (id === 'editDevCommentModal') {
@@ -2716,25 +2720,92 @@ function toggleLogDetail(index) {
 
 async function openEditDescModal(logId) {
     const log = await findLogById(logId); if (!log) return;
+    resetEditDupState();
     document.getElementById('edit-desc-log-id').value = logId;
     document.getElementById('edit-desc-text').value = log.user_description || '';
     openModal('editDescModal');
 }
 
+// 검수 내용 수정 — 앱에서 '.' 처럼 일단 보내고 여기서 내용을 채우는 경우가 많아서, 저장 전에 AI 중복 확인을 한다.
+// 같은 문제 검수가 있으면 목록을 보여주고 검수자가 고른다:
+//   [이거랑 같아요]        → 이 검수는 지우고(is_delete) 고른 검수에 "같은 문제를 본 사람"으로 기록 (앱과 같은 qa_same_reports)
+//   [다른 문제예요 · 저장] → 그대로 저장하고 판정을 ai_dup_check 에 남긴다
+let editDup = null; // { text, matches, model } — 확인한 글과 결과. 글을 고치면 버린다
+
+function resetEditDupState() {
+    editDup = null;
+    document.getElementById('edit-dup-area').classList.add('hidden');
+    document.getElementById('edit-dup-list').innerHTML = '';
+    document.getElementById('edit-desc-submit-btn').innerText = '수정 완료';
+}
+
+function onEditDescChanged() {
+    if (editDup && document.getElementById('edit-desc-text').value.trim() !== editDup.text) resetEditDupState();
+}
+
 async function submitEditDesc() {
     const id = document.getElementById('edit-desc-log-id').value; const desc = document.getElementById('edit-desc-text').value.trim();
     if (!desc) return alert('내용을 입력해주세요.');
-    const btn = document.getElementById('edit-desc-submit-btn'); btn.innerText = '저장중...'; btn.disabled = true;
-    const { error } = await supabaseClient.from('qa_logs').update({ user_description: desc }).eq('id', id);
+    const log = await findLogById(id);
+    const btn = document.getElementById('edit-desc-submit-btn');
+    const update = { user_description: desc };
+
+    if (editDup && editDup.text === desc) {
+        // 결과를 보고 '다른 문제'로 저장
+        update.ai_dup_check = buildAiDupRecord(editDup);
+    } else if (log && desc !== (log.user_description || '').trim() && isDupCheckable(desc)) {
+        btn.innerText = 'AI 중복 확인 중...'; btn.disabled = true;
+        const result = await requestAiDupCheck({
+            description: desc,
+            scene: log.current_scene, popup: log.current_popup, imageUrl: log.image_url,
+            deviceInfo: log.device_info, createdAt: log.created_at, excludeId: id,
+        });
+        btn.disabled = false;
+        if (result && result.matches.length > 0) {
+            editDup = { text: desc, ...result };
+            renderDupMatches('edit-dup-list', result.matches, (m) => mergeIntoExisting(log, m));
+            document.getElementById('edit-dup-area').classList.remove('hidden');
+            btn.innerText = '다른 문제예요 · 저장';
+            return;
+        }
+    }
+
+    btn.innerText = '저장중...'; btn.disabled = true;
+    let { error } = await supabaseClient.from('qa_logs').update(update).eq('id', id);
+    if (error && update.ai_dup_check && /ai_dup_check/.test(error.message)) {
+        delete update.ai_dup_check; // 열이 없는 DB 대비
+        ({ error } = await supabaseClient.from('qa_logs').update(update).eq('id', id));
+    }
     btn.innerText = '수정 완료'; btn.disabled = false;
-    if (error) { 
-        alert('실패: ' + error.message); 
-    } else { 
-        showToast('수정되었습니다.'); 
+    if (error) {
+        alert('실패: ' + error.message);
+    } else {
+        showToast('수정되었습니다.');
         await invalidateLogsCache(); // 캐시 무효화
         closeModal('editDescModal');
         await fetchLogs(true); // 현재 페이지 갱신
     }
+}
+
+// 수정 중인 검수를 이미 있는 검수에 합친다: 같은 문제를 본 사람으로 기록하고 이 검수는 지운다
+async function mergeIntoExisting(log, match) {
+    if (!log) return;
+    if (!confirm(`이 검수는 지우고, 고른 검수(${match.user_name || '-'})에 '같은 문제를 본 사람'으로 기록할까요?`)) return;
+    const desc = document.getElementById('edit-desc-text').value.trim();
+    const { error } = await supabaseClient.from('qa_same_reports').insert([{
+        qa_log_id: match.id, user_name: log.user_name, profile_id: log.profile_id || null,
+        user_description: desc, image_url: log.image_url || null, device_info: log.device_info || null, ai_reason: match.reason,
+    }]);
+    if (error) return alert('기록 실패: ' + error.message);
+    const { error: delError } = await supabaseClient.from('qa_logs').update({ is_delete: true, user_description: desc }).eq('id', log.id);
+    if (delError) return alert('같은 문제로 기록했지만 이 검수를 지우지 못했어요: ' + delError.message);
+    showToast('같은 문제로 기록하고 이 검수는 지웠어요.');
+    await invalidateLogsCache();
+    closeModal('editDescModal');
+    const removed = log.id;
+    await applySummaryChange(logs => logs.filter(l => l.id !== removed));
+    await fetchLogsCount(true);
+    await fetchLogs(true);
 }
 
 async function directUpdateState(id, s) {
@@ -2859,11 +2930,136 @@ async function uploadImageProcess(file) {
     return data.publicUrl;
 }
 
+// ---------------- AI 중복 확인 (qa-dup-check, 앱 검수 보내기와 같은 함수) ----------------
+// 웹에서 새로 쓰는 검수와, 앱에서 '.' 처럼 대충 보낸 뒤 여기서 내용을 채우는 검수도 저장 전에 확인한다.
+// AI 는 후보만 보여주고 같은지 다른지는 검수자가 고른다. 확인이 실패하거나 늦으면(15초) 확인 없이 저장한다.
+const AI_DUP_CHECK_URL = `${SUPABASE_URL}/functions/v1/qa-dup-check`;
+const AI_DUP_TIMEOUT_MS = 15000;
+
+// "테스트"·"." 처럼 문제를 말하지 않는 글은 비교할 거리가 없다 (앱 IsDupCheckable·서버 isMeaningful 과 같은 기준)
+const DUP_PLACEHOLDER = /^(테스트|테스트입니다|테스트용|test|testing|ㅌㅅㅌ|확인|확인용|임시|asdf)\d*$/i;
+function isDupCheckable(text) {
+    const body = (text || '').replace(/^\(stageId:[^)]*\)\s*/, '');
+    const all = [...body].filter(c => /[\p{L}\p{N}]/u.test(c));
+    if (DUP_PLACEHOLDER.test(all.join(''))) return false;
+    const letters = all.filter(c => !/[ㄱ-ㆎ]/.test(c));
+    return letters.length >= 3 && new Set(letters).size >= 2;
+}
+
+// 그 시각이 속한 검수 회차 (비교 범위·버전)
+async function fetchRoundAt(iso) {
+    const { data } = await supabaseClient
+        .from('qa_information')
+        .select('version,start_at')
+        .lte('start_at', iso)
+        .order('start_at', { ascending: false })
+        .limit(1);
+    return data && data[0] ? data[0] : null;
+}
+
+// 같은 문제 검수 찾기. 실패하면 null (확인 없이 저장하게)
+// deviceInfo 가 있으면(앱에서 보낸 검수) 같은 빌드끼리, 없으면(웹 작성) 회차 버전으로 비교한다
+async function requestAiDupCheck({ description, scene, popup, imageUrl, deviceInfo, createdAt, excludeId }) {
+    if (!scene && !popup) return null;
+    try {
+        const round = await fetchRoundAt(createdAt || new Date().toISOString());
+        const body = {
+            description, scene: scene || '', popup: popup || '', image_url: imageUrl || undefined,
+            bundle_code: deviceInfo?.bundle_code || '', app_version: deviceInfo?.app_version || round?.version || '',
+            platform: deviceInfo?.platform, language: deviceInfo?.language,
+            round_start_at: round?.start_at, exclude_id: excludeId,
+        };
+        if (!body.bundle_code && !body.app_version) return null;
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), AI_DUP_TIMEOUT_MS);
+        try {
+            const res = await fetch(AI_DUP_CHECK_URL, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', apikey: SUPABASE_ANON_KEY },
+                body: JSON.stringify(body),
+                signal: ctrl.signal,
+            });
+            const data = await res.json().catch(() => null);
+            if (!res.ok || !data) { console.warn('[AI 중복 확인] 실패', res.status, data); return null; }
+            return { matches: Array.isArray(data.matches) ? data.matches : [], model: data.model };
+        } finally { clearTimeout(timer); }
+    } catch (e) {
+        console.warn('[AI 중복 확인] 실패', e);
+        return null;
+    }
+}
+
+// '다른 문제'로 저장할 때 남기는 판정 기록 (앱과 같은 모양 + 어디서 확인했는지)
+function buildAiDupRecord(dup) {
+    return {
+        decision: 'different',
+        candidates: dup.matches.map(m => ({ id: m.id, reason: m.reason })),
+        model: dup.model, checked_at: new Date().toISOString(), source: 'web',
+    };
+}
+
+// 결과 카드: 작성자·상태·기존 내용·AI 가 같다고 본 이유 + [이거랑 같아요]
+function renderDupMatches(containerId, matches, onSame) {
+    const box = document.getElementById(containerId);
+    box.innerHTML = '';
+    matches.forEach(m => {
+        const card = document.createElement('div');
+        card.className = 'bg-white p-3 rounded-lg border border-slate-200 shadow-sm';
+        const where = [m.current_scene, m.current_popup].filter(Boolean).join(' / ');
+        const fixed = m.state === '수정 완료' || m.state === '수정 확인';
+        card.innerHTML = `
+            <div class="flex justify-between items-start mb-1 gap-2">
+                <span class="text-xs font-bold text-slate-600">${escapeHtml(m.user_name || '-')}</span>
+                <span class="text-[11px] font-bold px-2 py-0.5 rounded-full ${fixed ? 'bg-green-100 text-green-700' : 'bg-red-50 text-red-600'}">${escapeHtml(m.state || '-')}</span>
+            </div>
+            <div class="text-[11px] text-slate-400 mb-1">${escapeHtml(where)} · ${new Date(m.created_at).toLocaleDateString()}</div>
+            <p class="text-sm text-slate-800 leading-relaxed whitespace-pre-wrap cursor-pointer hover:text-blue-700" title="자세히 보기">${escapeHtml(m.user_description || '-')}</p>
+            <p class="text-xs text-indigo-600 mt-2 leading-relaxed">AI: ${escapeHtml(m.reason || '')}</p>
+            ${fixed ? '<p class="text-xs text-green-700 mt-1">이미 수정됐어요. 다음 검수 빌드에 반영돼요.</p>' : ''}
+            <button type="button" class="mt-3 w-full bg-blue-600 text-white py-2 rounded-lg text-sm font-bold hover:bg-blue-700 transition">이거랑 같아요</button>`;
+        card.querySelector('p[title]').onclick = () => openDetailModal(m.id);
+        card.querySelector('button').onclick = () => onSame(m);
+        box.appendChild(card);
+    });
+}
+
+// ---------------- 신규 검수 작성 ----------------
+// [등록하기] → (내용이 비교할 만하면) AI 중복 확인 → 같은 문제가 있으면 오른쪽에 목록:
+//   [이거랑 같아요]        → 새 검수 없이 고른 검수에 "같은 문제를 본 사람"으로 기록 (앱과 같은 qa_same_reports)
+//   [다른 문제예요 · 등록] → 평소처럼 등록하고 판정을 ai_dup_check 에 남긴다
+let writeDup = null;        // { text, location, matches, model } — 확인한 글과 결과. 글·위치를 고치면 버린다
+let writeUploaded = null;   // { file, url } — 확인 때 올린 이미지를 등록 때 다시 올리지 않게
+
+const WRITE_DUP_HINT = '<p class="text-xs text-slate-400 italic text-center py-10">등록하면 AI가 같은 문제 검수가 이미 있는지 확인해요.</p>';
+
+function resetWriteDupState() {
+    writeDup = null;
+    writeUploaded = null;
+    document.getElementById('similar-list').innerHTML = WRITE_DUP_HINT;
+    document.getElementById('write-submit-btn').innerText = '등록하기';
+}
+
+function onWriteDescChanged() {
+    if (writeDup && document.getElementById('write-desc').value.trim() !== writeDup.text) {
+        writeDup = null;
+        document.getElementById('similar-list').innerHTML = WRITE_DUP_HINT;
+        document.getElementById('write-submit-btn').innerText = '등록하기';
+    }
+}
+
+async function uploadWriteImageOnce(file) {
+    if (!file) return null;
+    if (writeUploaded && writeUploaded.file === file) return writeUploaded.url;
+    const url = await uploadImageProcess(file);
+    writeUploaded = { file, url };
+    return url;
+}
+
 async function submitNewLog() {
     const author = document.getElementById('write-author').value;
     const contentInput = document.getElementById('write-scene-input').value;
     const desc = document.getElementById('write-desc').value.trim();
-    const imgInput = document.getElementById('write-image'); 
+    const imgInput = document.getElementById('write-image');
 
     // 괄호 안의 코드명 추출
     const codeMatch = contentInput.match(/\(([^)]+)\)/);
@@ -2872,24 +3068,24 @@ async function submitNewLog() {
     // [Popup] 표시가 있는지 확인
     const isPopup = contentInput.includes('[Popup]');
 
-    if (!author || !codeName || !desc) { 
-        showToast('작성자, 올바른 위치 선택, 내용을 확인해주세요.', 'error'); 
-        return; 
+    if (!author || !codeName || !desc) {
+        showToast('작성자, 올바른 위치 선택, 내용을 확인해주세요.', 'error');
+        return;
     }
     localStorage.setItem('last_qa_author', author);
 
-    const btn = document.getElementById('write-submit-btn'); 
+    const btn = document.getElementById('write-submit-btn');
     btn.innerText = '업로드중...'; btn.disabled = true;
+    let keepButtonLabel = false;
 
     try {
-        let imageUrl = null;
-        if (imgInput && imgInput.files && imgInput.files[0]) imageUrl = await uploadImageProcess(imgInput.files[0]);
+        const imageUrl = await uploadWriteImageOnce(imgInput && imgInput.files && imgInput.files[0]);
 
         // Scene과 Popup 구분하여 저장
-        const logData = { 
-            user_name: author, 
-            user_description: desc, 
-            state: '수정 필요', 
+        const logData = {
+            user_name: author,
+            user_description: desc,
+            state: '수정 필요',
             is_delete: false,
             image_url: imageUrl
         };
@@ -2900,10 +3096,37 @@ async function submitNewLog() {
             logData.current_scene = codeName;
         }
 
-        const { data: inserted, error } = await supabaseClient
+        if (writeDup && writeDup.text === desc && writeDup.location === codeName) {
+            // 결과를 보고 '다른 문제'로 등록
+            logData.ai_dup_check = buildAiDupRecord(writeDup);
+        } else if (isDupCheckable(desc)) {
+            btn.innerText = 'AI 중복 확인 중...';
+            document.getElementById('similar-list').innerHTML = '<p class="text-xs text-indigo-500 text-center py-10"><i class="fas fa-spinner fa-spin mr-1"></i> 같은 문제 검수가 있는지 확인하고 있어요…</p>';
+            const result = await requestAiDupCheck({
+                description: desc, scene: logData.current_scene, popup: logData.current_popup, imageUrl,
+            });
+            if (result && result.matches.length > 0) {
+                writeDup = { text: desc, location: codeName, ...result };
+                renderDupMatches('similar-list', result.matches, (m) => recordSameAsExisting(m, author, desc, imageUrl));
+                btn.innerText = '다른 문제예요 · 등록';
+                keepButtonLabel = true;
+                return;
+            }
+            document.getElementById('similar-list').innerHTML = '<p class="text-xs text-green-500 font-bold text-center py-10"><i class="fas fa-check-circle mr-1"></i> 같은 문제 검수가 없어요.</p>';
+            btn.innerText = '업로드중...';
+        }
+
+        let { data: inserted, error } = await supabaseClient
             .from('qa_logs')
             .insert([logData])
             .select('id,user_name,state,current_scene,current_popup,created_at');
+        if (error && logData.ai_dup_check && /ai_dup_check/.test(error.message)) {
+            delete logData.ai_dup_check; // 열이 없는 DB 대비
+            ({ data: inserted, error } = await supabaseClient
+                .from('qa_logs')
+                .insert([logData])
+                .select('id,user_name,state,current_scene,current_popup,created_at'));
+        }
 
         if (error) throw error;
         showToast('검수 내용이 등록되었습니다.');
@@ -2912,36 +3135,22 @@ async function submitNewLog() {
         await applySummaryChange(logs => [...(inserted || []), ...logs]); // 새 항목만 요약 데이터에 추가
         await fetchLogsCount(true); // 카운트 갱신
         await fetchLogs(true); // 현재 페이지 갱신
-    } catch (e) { showToast('실패: ' + e.message, 'error'); } finally { btn.innerText = '등록하기'; btn.disabled = false; }
+    } catch (e) {
+        showToast('실패: ' + e.message, 'error');
+    } finally {
+        if (!keepButtonLabel) btn.innerText = writeDup ? '다른 문제예요 · 등록' : '등록하기';
+        btn.disabled = false;
+    }
 }
 
-async function checkSimilarIssues(text) {
-    const listContainer = document.getElementById('similar-list');
-    if (!text || text.trim().length < 5) {
-        listContainer.innerHTML = '<p class="text-xs text-slate-400 italic text-center py-10">내용을 좀 더 입력해 주세요.</p>';
-        return;
-    }
-
-    // 서버에서 검색 (ilike 사용)
-    const searchTerm = `%${text.trim()}%`;
-    const { data: matches, error } = await supabaseClient
-        .from('qa_logs')
-        .select('id,user_name,state,user_description,created_at')
-        .not('is_delete', 'eq', true)
-        .ilike('user_description', searchTerm)
-        .order('created_at', { ascending: false })
-        .limit(5);
-
-    if (error || !matches || matches.length === 0) {
-        listContainer.innerHTML = '<p class="text-xs text-green-500 font-bold text-center py-10"><i class="fas fa-check-circle mr-1"></i> 유사한 검수가 없습니다.</p>';
-        return;
-    }
-    listContainer.innerHTML = matches.map(log => `
-        <div class="bg-white p-3 rounded-lg border border-slate-200 shadow-sm hover:border-indigo-300 transition cursor-help" onclick="openDetailModal('${log.id}')">
-            <div class="flex justify-between items-start mb-1"><span class="text-[10px] font-bold text-slate-400">ID: ${log.id.substring(0,8)}</span>${getStateBadge(log.state)}</div>
-            <p class="text-xs text-slate-700 line-clamp-2 leading-relaxed font-medium">${log.user_description}</p>
-            <div class="mt-2 text-[10px] text-slate-400 flex justify-between"><span>작성자: ${log.user_name}</span><span>${new Date(log.created_at).toLocaleDateString()}</span></div>
-        </div>`).join('');
+// 새 검수 없이 고른 검수에 "같은 문제를 본 사람"으로 기록
+async function recordSameAsExisting(match, author, desc, imageUrl) {
+    const { error } = await supabaseClient.from('qa_same_reports').insert([{
+        qa_log_id: match.id, user_name: author, user_description: desc, image_url: imageUrl || null, ai_reason: match.reason,
+    }]);
+    if (error) return showToast('기록 실패: ' + error.message, 'error');
+    showToast('같은 문제를 본 사람으로 기록했어요. 새 검수는 만들지 않았어요.');
+    closeModal('writeModal');
 }
 
 async function openImageViewerModal(logId) {
