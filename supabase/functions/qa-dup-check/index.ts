@@ -55,7 +55,7 @@ const OPENAI_TIMEOUT_MS = 10000;
 const DRAFT_TIMEOUT_MS = 20000;
 const IMAGE_TIMEOUT_MS = 3000;
 const MAX_IMAGE_BYTES = 600 * 1024; // 앱 캡처 상한은 380KB
-const MAX_CANDIDATES = 12;     // AI 에 넘기는 기존 검수 최대 수
+const MAX_CANDIDATES = 20;     // AI 에 넘기는 기존 검수 최대 수 (글은 싸다. 캡처는 아래 수만큼만)
 // 기존 검수 캡처는 같은 팝업 앞쪽 몇 장만 넘긴다. 판정은 기존 검수의 글로 하고 캡처는 위치 확인용이라,
 // 12장을 다 넘기면 입력 토큰만 커진다 (2026-12-01 측정: 1회 약 2.4만 토큰, 대부분 입력)
 const MAX_CANDIDATE_IMAGES = 3;
@@ -279,8 +279,16 @@ async function loadCandidates(
     ? roundStartAt
     : new Date(Date.now() - FALLBACK_DAYS * 86400000).toISOString();
   const q = (v: string) => `"${v.replace(/["\\]/g, "")}"`; // PostgREST 조건 값 따옴표
+  const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+  const headers = { apikey: serviceKey, Authorization: `Bearer ${serviceKey}` };
   // 위치: 씬이 같거나 팝업이 같은 검수 (웹 검수는 둘 중 하나만 있다)
-  const where = [scene && `current_scene.eq.${q(scene)}`, popup && `current_popup.eq.${q(popup)}`].filter(Boolean).join(",");
+  // 웹에서 팝업만 골라 쓴 검수는 씬을 모른다. 앱 검수는 팝업을 못 잡고 씬만 적힌 것도 많아서
+  // (예: 미션 팝업의 게이지 글자 겹침이 '메인 로비 / 팝업 없음'으로 올라옴) 그 팝업이 주로 뜨는 씬도 같이 본다
+  const scenes = scene ? [scene] : popup ? await scenesOfPopup(popup, since, headers) : [];
+  const where = [
+    scenes.length > 0 && `current_scene.in.(${scenes.map(q).join(",")})`,
+    popup && `current_popup.eq.${q(popup)}`,
+  ].filter(Boolean).join(",");
   // 빌드: 같은 빌드에서 올라온 검수 + 빌드를 모르는 웹 작성 검수 (번들 번호는 플랫폼마다 따로라 안드로이드·iOS 도 자연히 나뉜다)
   const build = bundleCode ? `device_info->>bundle_code.eq.${q(bundleCode)}` : `device_info->>app_version.eq.${q(appVersion)}`;
   const params = new URLSearchParams({
@@ -292,16 +300,41 @@ async function loadCandidates(
     limit: String(FETCH_LIMIT),
   });
   if (excludeId && /^[0-9a-f-]{36}$/i.test(excludeId)) params.set("id", `neq.${excludeId}`);
-  const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
-  const res = await fetch(`${Deno.env.get("SUPABASE_URL")}/rest/v1/qa_logs?${params}`, {
-    headers: { apikey: serviceKey, Authorization: `Bearer ${serviceKey}` },
-  });
+  const res = await fetch(`${Deno.env.get("SUPABASE_URL")}/rest/v1/qa_logs?${params}`, { headers });
   if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
   // 아직 웹에서 내용을 안 채운 검수('.' 등)는 비교할 수 없어서 뺀다. 내용을 고치고 나면 다음 확인부터 후보가 된다
   const rows = (await res.json() as Candidate[]).filter((r) => isMeaningful(r.user_description));
-  const samePopup = rows.filter((r) => (r.current_popup ?? "") === popup);
-  const others = rows.filter((r) => (r.current_popup ?? "") !== popup);
-  return [...samePopup, ...others].slice(0, MAX_CANDIDATES);
+  // 순서: 같은 팝업 → 팝업이 안 적힌 검수(팝업 위 문제일 수 있음) → 다른 팝업
+  const popupOf = (r: Candidate) => r.current_popup ?? "";
+  const samePopup = rows.filter((r) => popupOf(r) === popup);
+  const noPopup = popup ? rows.filter((r) => popupOf(r) === "") : [];
+  const others = rows.filter((r) => popupOf(r) !== popup && (!popup || popupOf(r) !== ""));
+  return [...samePopup, ...noPopup, ...others].slice(0, MAX_CANDIDATES);
+}
+
+// 그 팝업이 주로 떠 있던 씬 (앱 검수 기록 기준, 비중 20% 이상 최대 2개)
+async function scenesOfPopup(popup: string, since: string, headers: Record<string, string>): Promise<string[]> {
+  const params = new URLSearchParams({
+    select: "current_scene",
+    current_popup: `eq.${popup}`,
+    current_scene: "not.is.null",
+    created_at: `gte.${new Date(Date.parse(since) - 60 * 86400000).toISOString()}`,
+    limit: "300",
+  });
+  try {
+    const res = await fetch(`${Deno.env.get("SUPABASE_URL")}/rest/v1/qa_logs?${params}`, { headers });
+    if (!res.ok) return [];
+    const rows = await res.json() as { current_scene: string }[];
+    const counts = new Map<string, number>();
+    for (const r of rows) if (r.current_scene) counts.set(r.current_scene, (counts.get(r.current_scene) ?? 0) + 1);
+    return [...counts.entries()]
+      .filter(([, n]) => n >= rows.length * 0.2)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 2)
+      .map(([s]) => s);
+  } catch {
+    return [];
+  }
 }
 
 // 캡처를 넘길 후보: 새 검수와 같은 팝업인 것 중 앞쪽(최신) MAX_CANDIDATE_IMAGES 장. 나머지는 null (받지도 않는다)

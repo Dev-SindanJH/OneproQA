@@ -2751,8 +2751,8 @@ async function submitEditDesc() {
     const update = { user_description: desc };
 
     if (editDup && editDup.text === desc) {
-        // 결과를 보고 '다른 문제'로 저장
-        update.ai_dup_check = buildAiDupRecord(editDup);
+        // 결과를 보고 '다른 문제'로 저장 (확인 실패 후 다시 누른 거면 판정 기록 없이)
+        if (!editDup.failed) update.ai_dup_check = buildAiDupRecord(editDup);
     } else if (log && desc !== (log.user_description || '').trim() && isDupCheckable(desc)) {
         btn.innerText = 'AI 중복 확인 중...'; btn.disabled = true;
         const result = await requestAiDupCheck({
@@ -2761,8 +2761,18 @@ async function submitEditDesc() {
             deviceInfo: log.device_info, createdAt: log.created_at, excludeId: id,
         });
         btn.disabled = false;
-        if (result && result.matches.length > 0) {
+        if (!result) {
+            // 확인 실패를 '중복 없음'처럼 넘기지 않는다 — 알리고, 한 번 더 누르면 확인 없이 저장
+            editDup = { text: desc, failed: true, matches: [] };
+            document.getElementById('edit-dup-title').innerText = 'AI 확인을 하지 못했어요';
+            document.getElementById('edit-dup-list').innerHTML = `<p class="text-xs text-amber-600 leading-relaxed">${DUP_FAILED_TEXT}</p>`;
+            document.getElementById('edit-dup-area').classList.remove('hidden');
+            btn.innerText = '확인 없이 저장';
+            return;
+        }
+        if (result.matches.length > 0) {
             editDup = { text: desc, ...result };
+            document.getElementById('edit-dup-title').innerText = '같은 문제 검수가 이미 있어요';
             renderDupMatches('edit-dup-list', result.matches, (m) => mergeIntoExisting(log, m));
             document.getElementById('edit-dup-area').classList.remove('hidden');
             btn.innerText = '다른 문제예요 · 저장';
@@ -2932,9 +2942,11 @@ async function uploadImageProcess(file) {
 
 // ---------------- AI 중복 확인 (qa-dup-check, 앱 검수 보내기와 같은 함수) ----------------
 // 웹에서 새로 쓰는 검수와, 앱에서 '.' 처럼 대충 보낸 뒤 여기서 내용을 채우는 검수도 저장 전에 확인한다.
-// AI 는 후보만 보여주고 같은지 다른지는 검수자가 고른다. 확인이 실패하거나 늦으면(15초) 확인 없이 저장한다.
+// AI 는 후보만 보여주고 같은지 다른지는 검수자가 고른다. 확인이 실패하거나 늦으면(15초) 그렇다고 알리고,
+// 한 번 더 누르면 확인 없이 저장한다 (실패를 '중복 없음'으로 보이면 안 된다 — 함수 재배포 전에 헷갈린 적 있음).
 const AI_DUP_CHECK_URL = `${SUPABASE_URL}/functions/v1/qa-dup-check`;
 const AI_DUP_TIMEOUT_MS = 15000;
+const DUP_FAILED_TEXT = '같은 문제 검수가 있는지 확인하지 못했어요 (AI 서버 오류·시간 초과). 그래도 올리려면 버튼을 한 번 더 눌러 주세요.';
 
 // "테스트"·"." 처럼 문제를 말하지 않는 글은 비교할 거리가 없다 (앱 IsDupCheckable·서버 isMeaningful 과 같은 기준)
 const DUP_PLACEHOLDER = /^(테스트|테스트입니다|테스트용|test|testing|ㅌㅅㅌ|확인|확인용|임시|asdf)\d*$/i;
@@ -3097,15 +3109,23 @@ async function submitNewLog() {
         }
 
         if (writeDup && writeDup.text === desc && writeDup.location === codeName) {
-            // 결과를 보고 '다른 문제'로 등록
-            logData.ai_dup_check = buildAiDupRecord(writeDup);
+            // 결과를 보고 '다른 문제'로 등록 (확인 실패 후 다시 누른 거면 판정 기록 없이)
+            if (!writeDup.failed) logData.ai_dup_check = buildAiDupRecord(writeDup);
         } else if (isDupCheckable(desc)) {
             btn.innerText = 'AI 중복 확인 중...';
             document.getElementById('similar-list').innerHTML = '<p class="text-xs text-indigo-500 text-center py-10"><i class="fas fa-spinner fa-spin mr-1"></i> 같은 문제 검수가 있는지 확인하고 있어요…</p>';
             const result = await requestAiDupCheck({
                 description: desc, scene: logData.current_scene, popup: logData.current_popup, imageUrl,
             });
-            if (result && result.matches.length > 0) {
+            if (!result) {
+                // 확인 실패를 '중복 없음'처럼 넘기지 않는다 — 알리고, 한 번 더 누르면 확인 없이 등록
+                writeDup = { text: desc, location: codeName, failed: true, matches: [] };
+                document.getElementById('similar-list').innerHTML = `<p class="text-xs text-amber-600 font-bold text-center py-10 leading-relaxed"><i class="fas fa-exclamation-triangle mr-1"></i> AI 확인을 하지 못했어요.<br>${DUP_FAILED_TEXT}</p>`;
+                btn.innerText = '확인 없이 등록';
+                keepButtonLabel = true;
+                return;
+            }
+            if (result.matches.length > 0) {
                 writeDup = { text: desc, location: codeName, ...result };
                 renderDupMatches('similar-list', result.matches, (m) => recordSameAsExisting(m, author, desc, imageUrl));
                 btn.innerText = '다른 문제예요 · 등록';
@@ -3138,7 +3158,7 @@ async function submitNewLog() {
     } catch (e) {
         showToast('실패: ' + e.message, 'error');
     } finally {
-        if (!keepButtonLabel) btn.innerText = writeDup ? '다른 문제예요 · 등록' : '등록하기';
+        if (!keepButtonLabel) btn.innerText = !writeDup ? '등록하기' : writeDup.failed ? '확인 없이 등록' : '다른 문제예요 · 등록';
         btn.disabled = false;
     }
 }
