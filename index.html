@@ -1336,17 +1336,17 @@
     </div>
 
     <div id="writeModal" class="hidden fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 z-[99999]">
-        <div class="bg-white rounded-2xl w-full max-w-4xl overflow-hidden shadow-2xl animate-in fade-in zoom-in duration-200 flex flex-col h-[600px]">
+        <div class="bg-white rounded-2xl w-full max-w-6xl overflow-hidden shadow-2xl animate-in fade-in zoom-in duration-200 flex flex-col h-[88vh] max-h-[960px]">
             <div class="p-6 border-b bg-blue-50 flex-shrink-0">
-                <h3 class="text-lg font-black text-blue-800"><i class="fas fa-pen mr-2"></i>신규 검수 작성</h3>
-                <p class="text-xs text-blue-600 mt-1">새로 발견한 버그나 수정 요청 사항을 등록합니다.</p>
+                <h3 class="text-xl font-black text-blue-800"><i class="fas fa-pen mr-2"></i>신규 검수 작성</h3>
+                <p class="text-sm text-blue-600 mt-1">새로 발견한 버그나 수정 요청 사항을 등록합니다.</p>
             </div>
             <div class="flex flex-1 overflow-hidden">
                 <div class="w-1/2 p-6 border-r overflow-y-auto">
-                    <div class="space-y-4">
+                    <div class="space-y-5">
                         <div>
-                            <label class="block text-[10px] font-black text-slate-400 uppercase mb-1">작성자 선택</label>
-                            <select id="write-author" class="w-full bg-gray-50 border border-gray-200 rounded-lg p-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400">
+                            <label class="block text-xs font-black text-slate-500 uppercase mb-1.5">작성자 선택</label>
+                            <select id="write-author" class="w-full bg-gray-50 border border-gray-200 rounded-lg p-2.5 text-base focus:outline-none focus:ring-2 focus:ring-blue-400">
                                 <option value="" disabled selected>작성자를 선택해주세요</option>
                                 <option value="김예린">김예린</option>
                                 <option value="김윤정">김윤정</option>
@@ -1363,8 +1363,8 @@
                             </select>
                         </div>
                         <div>
-                            <label class="block text-[10px] font-black text-slate-400 uppercase mb-1">콘텐츠 위치 (Scene / Popup)</label>
-                            <input type="text" id="write-scene-input" list="scene-options" placeholder="예: 타이틀, 설정 팝업, 로비..." class="w-full bg-gray-50 border border-gray-200 rounded-lg p-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400">
+                            <label class="block text-xs font-black text-slate-500 uppercase mb-1.5">콘텐츠 위치 (Scene / Popup)</label>
+                            <input type="text" id="write-scene-input" list="scene-options" placeholder="예: 타이틀, 설정 팝업, 로비..." class="w-full bg-gray-50 border border-gray-200 rounded-lg p-2.5 text-base focus:outline-none focus:ring-2 focus:ring-blue-400">
                             <datalist id="scene-options">
                                 <option value="타이틀화면 (TitleScene)">
                                 <option value="오늘의학습 (DailyStudyScene)">
@@ -1445,27 +1445,27 @@
                             </datalist>
                         </div>
                         <div>
-                            <label class="block text-[10px] font-black text-slate-400 uppercase mb-1">검수 내용</label>
-                            <textarea id="write-desc" oninput="onWriteDescChanged()" class="w-full h-48 bg-gray-50 border border-gray-200 rounded-lg p-3 text-sm focus:outline-none focus:ring-2 focus:ring-blue-400 resize-none leading-relaxed" placeholder="검수 내용을 작성해 주세요."></textarea>
+                            <label class="block text-xs font-black text-slate-500 uppercase mb-1.5">검수 내용</label>
+                            <textarea id="write-desc" oninput="onWriteDescChanged()" class="w-full h-72 bg-gray-50 border border-gray-200 rounded-lg p-3 text-base focus:outline-none focus:ring-2 focus:ring-blue-400 resize-none leading-relaxed" placeholder="검수 내용을 작성해 주세요."></textarea>
                         </div>
                         <div>
-                            <label class="block text-[10px] font-black text-slate-400 uppercase mb-1 tracking-widest">이미지 추가</label>
+                            <label class="block text-xs font-black text-slate-500 uppercase mb-1.5 tracking-widest">이미지 추가</label>
                             <input type="file" id="write-image" accept="image/*" class="w-full text-sm text-slate-500 file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-sm file:font-bold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100 cursor-pointer border border-gray-200 rounded-lg bg-gray-50">
                         </div>
                     </div>
                 </div>
                 <div class="w-1/2 bg-slate-50 p-6 overflow-y-auto">
-                    <h4 class="text-[10px] font-black text-indigo-500 uppercase mb-3 tracking-widest flex items-center">
+                    <h4 class="text-xs font-black text-indigo-500 uppercase mb-3 tracking-widest flex items-center">
                         <span class="bg-indigo-100 text-indigo-600 px-1.5 py-0.5 rounded mr-2">AI</span> 중복 검수 확인
                     </h4>
                     <div id="similar-list" class="space-y-3">
-                        <p class="text-xs text-slate-400 italic text-center py-10">등록하면 AI가 같은 문제 검수가 이미 있는지 확인해요.</p>
+                        <p class="text-sm text-slate-400 italic text-center py-10">등록하면 AI가 같은 문제 검수가 이미 있는지 확인해요.</p>
                     </div>
                 </div>
             </div>
             <div class="p-5 bg-slate-50 border-t flex justify-end gap-3 flex-shrink-0">
-                <button onclick="closeModal('writeModal')" class="bg-slate-200 text-slate-600 px-6 py-2 rounded-xl font-bold hover:bg-slate-300 transition text-sm">취소</button>
-                <button onclick="submitNewLog()" id="write-submit-btn" class="bg-blue-600 text-white px-8 py-2 rounded-xl font-bold hover:bg-blue-700 transition text-sm shadow">등록하기</button>
+                <button onclick="closeModal('writeModal')" class="bg-slate-200 text-slate-600 px-7 py-2.5 rounded-xl font-bold hover:bg-slate-300 transition text-base">취소</button>
+                <button onclick="submitNewLog()" id="write-submit-btn" class="bg-blue-600 text-white px-9 py-2.5 rounded-xl font-bold hover:bg-blue-700 transition text-base shadow">등록하기</button>
             </div>
         </div>
     </div>

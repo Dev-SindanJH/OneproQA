@@ -3010,29 +3010,61 @@ function buildAiDupRecord(dup) {
     };
 }
 
-// 결과 카드: 작성자·상태·기존 내용·AI 가 같다고 본 이유 + [이거랑 같아요]
+// 결과 카드: 작성자·상태·기존 내용·캡처 미리보기(누르면 크게)·AI 가 같다고 본 이유 + [이거랑 같아요]
+// 캡처 주소는 함수 응답(image_url)에 없으면 qa_logs 에서 한 번에 받아 채운다 (함수 재배포 전 응답에는 없음)
 function renderDupMatches(containerId, matches, onSame) {
     const box = document.getElementById(containerId);
     box.innerHTML = '';
+    const thumbs = new Map(); // id → 미리보기 칸
     matches.forEach(m => {
         const card = document.createElement('div');
-        card.className = 'bg-white p-3 rounded-lg border border-slate-200 shadow-sm';
+        card.className = 'bg-white p-4 rounded-xl border border-slate-200 shadow-sm';
         const where = [m.current_scene, m.current_popup].filter(Boolean).join(' / ');
         const fixed = m.state === '수정 완료' || m.state === '수정 확인';
         card.innerHTML = `
             <div class="flex justify-between items-start mb-1 gap-2">
-                <span class="text-xs font-bold text-slate-600">${escapeHtml(m.user_name || '-')}</span>
-                <span class="text-[11px] font-bold px-2 py-0.5 rounded-full ${fixed ? 'bg-green-100 text-green-700' : 'bg-red-50 text-red-600'}">${escapeHtml(m.state || '-')}</span>
+                <span class="text-sm font-bold text-slate-600">${escapeHtml(m.user_name || '-')}</span>
+                <span class="text-xs font-bold px-2 py-0.5 rounded-full ${fixed ? 'bg-green-100 text-green-700' : 'bg-red-50 text-red-600'}">${escapeHtml(m.state || '-')}</span>
             </div>
-            <div class="text-[11px] text-slate-400 mb-1">${escapeHtml(where)} · ${new Date(m.created_at).toLocaleDateString()}</div>
-            <p class="text-sm text-slate-800 leading-relaxed whitespace-pre-wrap cursor-pointer hover:text-blue-700" title="자세히 보기">${escapeHtml(m.user_description || '-')}</p>
-            <p class="text-xs text-indigo-600 mt-2 leading-relaxed">AI: ${escapeHtml(m.reason || '')}</p>
-            ${fixed ? '<p class="text-xs text-green-700 mt-1">이미 수정됐어요. 다음 검수 빌드에 반영돼요.</p>' : ''}
-            <button type="button" class="mt-3 w-full bg-blue-600 text-white py-2 rounded-lg text-sm font-bold hover:bg-blue-700 transition">이거랑 같아요</button>`;
+            <div class="text-xs text-slate-400 mb-2">${escapeHtml(where)} · ${new Date(m.created_at).toLocaleDateString()}</div>
+            <p class="text-base text-slate-800 leading-relaxed whitespace-pre-wrap cursor-pointer hover:text-blue-700" title="자세히 보기">${escapeHtml(m.user_description || '-')}</p>
+            <div data-thumb class="hidden mt-3"></div>
+            <p class="text-sm text-indigo-600 mt-3 leading-relaxed">AI: ${escapeHtml(m.reason || '')}</p>
+            ${fixed ? '<p class="text-sm text-green-700 mt-1">이미 수정됐어요. 다음 검수 빌드에 반영돼요.</p>' : ''}
+            <button type="button" class="mt-3 w-full bg-blue-600 text-white py-2.5 rounded-lg text-base font-bold hover:bg-blue-700 transition">이거랑 같아요</button>`;
         card.querySelector('p[title]').onclick = () => openDetailModal(m.id);
         card.querySelector('button').onclick = () => onSame(m);
+        thumbs.set(m.id, card.querySelector('[data-thumb]'));
+        if (m.image_url) fillDupThumb(thumbs.get(m.id), m.image_url);
         box.appendChild(card);
     });
+
+    const missing = matches.filter(m => !m.image_url).map(m => m.id);
+    if (missing.length === 0) return;
+    supabaseClient.from('qa_logs').select('id,image_url').in('id', missing).then(({ data }) => {
+        (data || []).forEach(row => {
+            const slot = thumbs.get(row.id);
+            if (slot && row.image_url && slot.isConnected) fillDupThumb(slot, row.image_url);
+        });
+    });
+}
+
+function fillDupThumb(slot, url) {
+    slot.innerHTML = `
+        <button type="button" class="group relative block w-full bg-slate-100 rounded-lg border border-slate-200 overflow-hidden cursor-zoom-in" title="크게 보기">
+            <img src="${escapeHtml(url)}" alt="캡처" loading="lazy" class="w-full h-44 object-contain">
+            <span class="absolute bottom-1.5 right-1.5 bg-slate-900/60 text-white text-xs px-2 py-0.5 rounded opacity-80 group-hover:opacity-100"><i class="fas fa-search-plus mr-1"></i>크게 보기</span>
+        </button>`;
+    slot.querySelector('img').onerror = () => slot.classList.add('hidden');
+    slot.querySelector('button').onclick = () => openImagePreview(url);
+    slot.classList.remove('hidden');
+}
+
+// 다른 검수의 캡처를 크게 보기만 (교체 버튼 숨김). 작성·수정 창 위에 뜬다
+function openImagePreview(url) {
+    document.getElementById('viewer-img').src = url;
+    document.getElementById('viewer-edit-btn').classList.add('hidden');
+    openModal('imageViewerModal');
 }
 
 // ---------------- 신규 검수 작성 ----------------
@@ -3042,7 +3074,7 @@ function renderDupMatches(containerId, matches, onSame) {
 let writeDup = null;        // { text, location, matches, model } — 확인한 글과 결과. 글·위치를 고치면 버린다
 let writeUploaded = null;   // { file, url } — 확인 때 올린 이미지를 등록 때 다시 올리지 않게
 
-const WRITE_DUP_HINT = '<p class="text-xs text-slate-400 italic text-center py-10">등록하면 AI가 같은 문제 검수가 이미 있는지 확인해요.</p>';
+const WRITE_DUP_HINT = '<p class="text-sm text-slate-400 italic text-center py-10">등록하면 AI가 같은 문제 검수가 이미 있는지 확인해요.</p>';
 
 function resetWriteDupState() {
     writeDup = null;
@@ -3113,14 +3145,14 @@ async function submitNewLog() {
             if (!writeDup.failed) logData.ai_dup_check = buildAiDupRecord(writeDup);
         } else if (isDupCheckable(desc)) {
             btn.innerText = 'AI 중복 확인 중...';
-            document.getElementById('similar-list').innerHTML = '<p class="text-xs text-indigo-500 text-center py-10"><i class="fas fa-spinner fa-spin mr-1"></i> 같은 문제 검수가 있는지 확인하고 있어요…</p>';
+            document.getElementById('similar-list').innerHTML = '<p class="text-sm text-indigo-500 text-center py-10"><i class="fas fa-spinner fa-spin mr-1"></i> 같은 문제 검수가 있는지 확인하고 있어요…</p>';
             const result = await requestAiDupCheck({
                 description: desc, scene: logData.current_scene, popup: logData.current_popup, imageUrl,
             });
             if (!result) {
                 // 확인 실패를 '중복 없음'처럼 넘기지 않는다 — 알리고, 한 번 더 누르면 확인 없이 등록
                 writeDup = { text: desc, location: codeName, failed: true, matches: [] };
-                document.getElementById('similar-list').innerHTML = `<p class="text-xs text-amber-600 font-bold text-center py-10 leading-relaxed"><i class="fas fa-exclamation-triangle mr-1"></i> AI 확인을 하지 못했어요.<br>${DUP_FAILED_TEXT}</p>`;
+                document.getElementById('similar-list').innerHTML = `<p class="text-sm text-amber-600 font-bold text-center py-10 leading-relaxed"><i class="fas fa-exclamation-triangle mr-1"></i> AI 확인을 하지 못했어요.<br>${DUP_FAILED_TEXT}</p>`;
                 btn.innerText = '확인 없이 등록';
                 keepButtonLabel = true;
                 return;
@@ -3132,7 +3164,7 @@ async function submitNewLog() {
                 keepButtonLabel = true;
                 return;
             }
-            document.getElementById('similar-list').innerHTML = '<p class="text-xs text-green-500 font-bold text-center py-10"><i class="fas fa-check-circle mr-1"></i> 같은 문제 검수가 없어요.</p>';
+            document.getElementById('similar-list').innerHTML = '<p class="text-sm text-green-500 font-bold text-center py-10"><i class="fas fa-check-circle mr-1"></i> 같은 문제 검수가 없어요.</p>';
             btn.innerText = '업로드중...';
         }
 
@@ -3176,6 +3208,7 @@ async function recordSameAsExisting(match, author, desc, imageUrl) {
 async function openImageViewerModal(logId) {
     const log = await findLogById(logId); if (!log || !log.image_url) return;
     document.getElementById('viewer-img').src = log.image_url;
+    document.getElementById('viewer-edit-btn').classList.remove('hidden');
     document.getElementById('viewer-edit-btn').onclick = () => { closeModal('imageViewerModal'); openAddEditImageModal(logId, log.image_url); };
     openModal('imageViewerModal');
 }

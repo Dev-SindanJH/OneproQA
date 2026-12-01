@@ -23,7 +23,7 @@
 //            "logs": ["12:01:03 Popup MissionManager", ...],      // 선택, 최근 앱 로그 (오래된 순). behavior 일 때만 쓴다
 //            "overflow_texts": ["\"Daily Mission\" (넘침)", ...]  // 선택, 앱이 찾은 칸을 넘친 글자
 //   응답 { "matches": [ { id, reason, user_name, created_at, state, user_description,
-//                          current_scene, current_popup } ],
+//                          current_scene, current_popup, image_url } ],
 //          "draft": "...",   // (2) 일 때만
 //          "model": "..." }
 //   같은 문제가 없거나 판단할 후보가 없으면 matches 는 빈 배열.
@@ -254,6 +254,7 @@ Deno.serve(async (req: Request) => {
       user_description: c.user_description,
       current_scene: c.current_scene,
       current_popup: c.current_popup,
+      image_url: c.image_url, // 결과 카드 캡처 미리보기
     });
     if (matches.length >= 3) break;
   }
