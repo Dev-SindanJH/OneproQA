@@ -1280,7 +1280,7 @@ async function fetchLogs(forceRefresh = false) {
 
     let query = supabaseClient
         .from('qa_logs')
-        .select('id,user_name,state,current_scene,current_popup,user_description,developer_comment,fixed_bundle_android,fixed_bundle_ios,created_at,updated_at,image_url,is_delete,inAppLogs,login_info,device_info,content_context,screen_history');
+        .select('id,user_name,state,current_scene,current_popup,user_description,developer_comment,fixed_bundle_android,fixed_bundle_ios,created_at,updated_at,image_url,is_delete,inAppLogs,login_info,device_info,content_context,screen_history,category,subcategory');
 
     // 필터 적용
     query = applyFiltersToQuery(query, currentFilters);
@@ -2762,6 +2762,7 @@ async function submitEditDesc() {
             description: desc,
             scene: log.current_scene, popup: log.current_popup, imageUrl: log.image_url,
             deviceInfo: log.device_info, createdAt: log.created_at, excludeId: id,
+            category: log.category, subcategory: log.subcategory,
         });
         btn.disabled = false;
         if (!result) {
@@ -2976,7 +2977,7 @@ async function fetchRoundAt(iso) {
 
 // 같은 문제 검수 찾기. 실패하면 null (확인 없이 저장하게)
 // deviceInfo 가 있으면(앱에서 보낸 검수) 같은 빌드끼리, 없으면(웹 작성) 회차 버전으로 비교한다
-async function requestAiDupCheck({ description, scene, popup, imageUrl, deviceInfo, createdAt, excludeId }) {
+async function requestAiDupCheck({ description, scene, popup, imageUrl, deviceInfo, createdAt, excludeId, category, subcategory }) {
     if (!scene && !popup) return null;
     try {
         const round = await fetchRoundAt(createdAt || new Date().toISOString());
@@ -2985,6 +2986,8 @@ async function requestAiDupCheck({ description, scene, popup, imageUrl, deviceIn
             bundle_code: deviceInfo?.bundle_code || '', app_version: deviceInfo?.app_version || round?.version || '',
             platform: deviceInfo?.platform, language: deviceInfo?.language,
             round_start_at: round?.start_at, exclude_id: excludeId,
+            // 앱에서 고른 검수 종류. 같은 종류 검수를 후보 앞쪽에 둔다 (없으면 순서에 영향 없음)
+            category: category || undefined, subcategory: subcategory || undefined,
         };
         if (!body.bundle_code && !body.app_version) return null;
         const ctrl = new AbortController();

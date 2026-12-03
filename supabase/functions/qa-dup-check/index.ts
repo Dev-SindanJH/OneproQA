@@ -16,6 +16,7 @@
 //   }
 //   (1) 추가: "description": "일일미션 영어가 살짝 겹쳐요"
 //   (1) 선택: "exclude_id": "..."   // QA 웹에서 이미 있는 검수의 내용을 고칠 때, 그 검수 자신은 빼고 비교
+//   (1) 선택: "category", "subcategory"  // 검수자가 고른 종류. 있으면 같은 종류 검수를 후보 앞쪽에 둔다
 //   QA 웹 호출: scene·popup 중 하나만 있어도 된다. 웹에서 쓴 검수는 빌드 정보가 없어서 bundle_code 없이
 //              회차 버전(app_version)과 round_start_at 으로 부른다.
 //   (2) 추가: "mode": "draft", "category": "text" | "design" | "behavior",
@@ -55,11 +56,13 @@ const OPENAI_TIMEOUT_MS = 10000;
 const DRAFT_TIMEOUT_MS = 20000;
 const IMAGE_TIMEOUT_MS = 3000;
 const MAX_IMAGE_BYTES = 600 * 1024; // 앱 캡처 상한은 380KB
-const MAX_CANDIDATES = 20;     // AI 에 넘기는 기존 검수 최대 수 (글은 싸다. 캡처는 아래 수만큼만)
+// AI 에 넘기는 기존 검수 최대 수 (글은 싸다. 캡처는 아래 수만큼만).
+// 20건일 때 웰컴미션 검수가 반나절에 20건 넘게 몰려 같은 문제(3b1507ab)가 잘린 적 있다(2026-12-03, 2d6ce90f)
+const MAX_CANDIDATES = 30;
 // 기존 검수 캡처는 같은 팝업 앞쪽 몇 장만 넘긴다. 판정은 기존 검수의 글로 하고 캡처는 위치 확인용이라,
 // 12장을 다 넘기면 입력 토큰만 커진다 (2026-12-01 측정: 1회 약 2.4만 토큰, 대부분 입력)
 const MAX_CANDIDATE_IMAGES = 3;
-const FETCH_LIMIT = 60;        // 같은 씬에서 먼저 받아오는 수 (같은 팝업 우선으로 다시 고른다)
+const FETCH_LIMIT = 100;       // 같은 씬에서 먼저 받아오는 수 (아래 rankCandidates 로 다시 고른다)
 const FALLBACK_DAYS = 14;      // 회차 시작일을 모를 때 비교 범위
 const MAX_LOG_LINES = 60;
 const MAX_LOG_LINE_CHARS = 300;
@@ -74,6 +77,8 @@ type Candidate = {
   current_scene: string | null;
   current_popup: string | null;
   image_url: string | null;
+  category: string | null;
+  subcategory: string | null;
 };
 
 type DupCheckBody = {
@@ -211,10 +216,11 @@ Deno.serve(async (req: Request) => {
   const appVersion = (body.app_version ?? "").trim();
   if (!bundleCode && !appVersion) return json({ error: "bundle_code 또는 app_version 이 필요합니다" }, 400);
 
-  // 2) 후보: 같은 빌드(또는 웹 작성) · 같은 씬이나 팝업 · 이번 회차 · 삭제 안 된 검수. 같은 팝업을 앞에 둔다
+  // 2) 후보: 같은 빌드(또는 웹 작성) · 같은 씬이나 팝업 · 이번 회차 · 삭제 안 된 검수. 같은 팝업·같은 종류를 앞에 둔다
   let candidates: Candidate[];
   try {
-    candidates = await loadCandidates(scene, popup, bundleCode, appVersion, body.round_start_at, (body.exclude_id ?? "").trim());
+    candidates = await loadCandidates(scene, popup, bundleCode, appVersion, body.round_start_at, (body.exclude_id ?? "").trim(),
+      (body.category ?? "").trim(), (body.subcategory ?? "").trim());
   } catch (e) {
     if (!isDraft) return json({ error: "후보 조회 실패: " + String(e) }, 500);
     console.warn("후보 조회 실패, 초안만 작성:", String(e).slice(0, 300));
@@ -231,7 +237,9 @@ Deno.serve(async (req: Request) => {
       picked = r.matches;
       draft = r.draft.trim();
     } else {
-      picked = await askDup(openaiKey, model, effort, { scene, popup, description, imageUrl: body.image_url, language: body.language }, candidates);
+      picked = await askDup(openaiKey, model, effort,
+        { scene, popup, description, imageUrl: body.image_url, language: body.language, category: body.category, subcategory: body.subcategory },
+        candidates);
     }
   } catch (e) {
     return json({ error: (isDraft ? "AI 초안 실패: " : "AI 판정 실패: ") + String(e) }, 502);
@@ -275,6 +283,7 @@ function isMeaningful(text: string | null | undefined): boolean {
 
 async function loadCandidates(
   scene: string, popup: string, bundleCode: string, appVersion: string, roundStartAt?: string, excludeId?: string,
+  category = "", subcategory = "",
 ): Promise<Candidate[]> {
   const since = roundStartAt && !isNaN(Date.parse(roundStartAt))
     ? roundStartAt
@@ -293,7 +302,7 @@ async function loadCandidates(
   // 빌드: 같은 빌드에서 올라온 검수 + 빌드를 모르는 웹 작성 검수 (번들 번호는 플랫폼마다 따로라 안드로이드·iOS 도 자연히 나뉜다)
   const build = bundleCode ? `device_info->>bundle_code.eq.${q(bundleCode)}` : `device_info->>app_version.eq.${q(appVersion)}`;
   const params = new URLSearchParams({
-    select: "id,created_at,user_name,state,user_description,current_scene,current_popup,image_url",
+    select: "id,created_at,user_name,state,user_description,current_scene,current_popup,image_url,category,subcategory",
     is_delete: "not.is.true",
     created_at: `gte.${since}`,
     and: `(or(${where}),or(${build},device_info.is.null))`,
@@ -305,12 +314,29 @@ async function loadCandidates(
   if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
   // 아직 웹에서 내용을 안 채운 검수('.' 등)는 비교할 수 없어서 뺀다. 내용을 고치고 나면 다음 확인부터 후보가 된다
   const rows = (await res.json() as Candidate[]).filter((r) => isMeaningful(r.user_description));
-  // 순서: 같은 팝업 → 팝업이 안 적힌 검수(팝업 위 문제일 수 있음) → 다른 팝업
-  const popupOf = (r: Candidate) => r.current_popup ?? "";
-  const samePopup = rows.filter((r) => popupOf(r) === popup);
-  const noPopup = popup ? rows.filter((r) => popupOf(r) === "") : [];
-  const others = rows.filter((r) => popupOf(r) !== popup && (!popup || popupOf(r) !== ""));
-  return [...samePopup, ...noPopup, ...others].slice(0, MAX_CANDIDATES);
+  return rankCandidates(rows, popup, category, subcategory).slice(0, MAX_CANDIDATES);
+}
+
+// 후보 순서. 위치 점수×2 + 종류 점수, 같으면 최신순 (rows 가 이미 최신순이고 sort 는 안정 정렬이다)
+//  위치: 같은 팝업 2 / 팝업이 안 적힌 검수 1 (팝업 위 문제일 수 있음) / 다른 팝업 0.
+//        새 검수에 팝업이 없으면 어느 후보든 1 — 팝업을 모르는 것이지 '팝업 없음'이 같은 위치라는 뜻이 아니다.
+//        (예전엔 팝업 없는 새 검수가 팝업 없는 로비 검수만 앞에 두고 웰컴미션 팝업 검수를 맨 뒤로 밀었다, 2d6ce90f)
+//  종류: 세부 항목까지 같으면 2 / 종류만 같거나 어느 한쪽이 종류를 모르면 1 / 다르면 0
+function rankCandidates(rows: Candidate[], popup: string, category: string, subcategory: string): Candidate[] {
+  const popupScore = (r: Candidate) => {
+    if (!popup) return 1;
+    const p = r.current_popup ?? "";
+    return p === popup ? 2 : p === "" ? 1 : 0;
+  };
+  const categoryScore = (r: Candidate) => {
+    if (!category || !r.category) return 1;
+    if (r.category !== category) return 0;
+    return subcategory && r.subcategory === subcategory ? 2 : 1;
+  };
+  return rows
+    .map((r) => ({ r, score: popupScore(r) * 2 + categoryScore(r) }))
+    .sort((a, b) => b.score - a.score)
+    .map((x) => x.r);
 }
 
 // 그 팝업이 주로 떠 있던 씬 (앱 검수 기록 기준, 비중 20% 이상 최대 2개)
@@ -338,11 +364,12 @@ async function scenesOfPopup(popup: string, since: string, headers: Record<strin
   }
 }
 
-// 캡처를 넘길 후보: 새 검수와 같은 팝업인 것 중 앞쪽(최신) MAX_CANDIDATE_IMAGES 장. 나머지는 null (받지도 않는다)
+// 캡처를 넘길 후보: 새 검수와 같은 팝업인 것 중 앞쪽(순위 높은) MAX_CANDIDATE_IMAGES 장. 나머지는 null (받지도 않는다)
+// 새 검수에 팝업이 없으면 팝업으로 거를 수 없으니 순위 앞쪽 후보의 캡처를 넘긴다 (같은 종류가 앞에 있다)
 function candidateImageUrls(candidates: Candidate[], popup: string): (string | null)[] {
   let left = MAX_CANDIDATE_IMAGES;
   return candidates.map((c) => {
-    if (left <= 0 || !c.image_url || (c.current_popup ?? "") !== popup) return null;
+    if (left <= 0 || !c.image_url || (popup && (c.current_popup ?? "") !== popup)) return null;
     left--;
     return c.image_url;
   });
@@ -355,18 +382,26 @@ function candidateParts(candidates: Candidate[], candImages: (string | null)[], 
   candidates.forEach((c, i) => {
     content.push({
       type: "text",
-      text: `id: ${c.id}\n화면: ${c.current_scene ?? ""}${c.current_popup ? " / 팝업 " + c.current_popup : ""}\n상태: ${c.state ?? ""}\n내용: ${c.user_description}`,
+      text: `id: ${c.id}\n화면: ${c.current_scene ?? ""}${c.current_popup ? " / 팝업 " + c.current_popup : ""}`
+        + `${categoryLine(c.category, c.subcategory)}\n상태: ${c.state ?? ""}\n내용: ${c.user_description}`,
     });
     if (withImages && candImages[i]) content.push({ type: "image_url", image_url: { url: candImages[i], detail: "low" } });
   });
   return content;
 }
 
+// "\n종류: 글자 > 번역 안 됨" (모르면 빈 문자열). 종류는 위치를 좁히는 참고일 뿐 판정은 내용 글로 한다
+function categoryLine(category?: string | null, subcategory?: string | null): string {
+  const name = CATEGORY_NAMES[category ?? ""];
+  if (!name) return "";
+  return `\n종류: ${name}${subcategory ? " > " + subcategory : ""}`;
+}
+
 async function askDup(
   apiKey: string,
   model: string,
   effort: string,
-  q: { scene: string; popup: string; description: string; imageUrl?: string; language?: string },
+  q: { scene: string; popup: string; description: string; imageUrl?: string; language?: string; category?: string; subcategory?: string },
   candidates: Candidate[],
 ): Promise<Picked[]> {
   // 캡처는 이 함수가 직접 받아 이미지 데이터로 넘긴다.
@@ -378,7 +413,8 @@ async function askDup(
     const content: any[] = [];
     content.push({
       type: "text",
-      text: `[새 검수]\n화면: ${q.scene || "(알 수 없음)"}${q.popup ? " / 팝업 " + q.popup : ""}\n언어: ${q.language || "알 수 없음"}\n내용: ${q.description}`,
+      text: `[새 검수]\n화면: ${q.scene || "(알 수 없음)"}${q.popup ? " / 팝업 " + q.popup : ""}${categoryLine(q.category, q.subcategory)}`
+        + `\n언어: ${q.language || "알 수 없음"}\n내용: ${q.description}`,
     });
     if (withImages && newImage) {
       content.push({ type: "text", text: "새 검수 캡처:" });
