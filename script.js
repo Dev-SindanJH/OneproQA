@@ -1645,6 +1645,7 @@ async function toggleDateSort() {
 // 삭제하거나 주석 처리
 
 function renderTable() {
+    refreshDupLinksIfStale();
     const tbody = document.getElementById('logTableBody');
     const mobileContainer = document.getElementById('mobileCardContainer');
     tbody.innerHTML = ''; 
@@ -1738,6 +1739,7 @@ function renderTable() {
                     <button onclick="openEditDescModal('${log.id}')" class="text-slate-400 hover:text-blue-500 transition shrink-0 p-1 mt-0.5" title="내용 수정"><i class="fas fa-pencil-alt text-xs"></i></button>
                 </div>
                 ${stageBadgeHtml}
+                ${getDupLinkBadge(log.id)}
             </td>
             <td class="px-4 py-4 text-gray-600 border-b border-gray-100 ${canEditComment ? 'cursor-pointer hover:bg-blue-50/30' : ''}" ${canEditComment ? `onclick="openDevCommentEditModal('${log.id}')" title="클릭하여 코멘트 수정"` : ''}>
                 <div class="tooltip-container">
@@ -1793,6 +1795,7 @@ function renderTable() {
                     ${contentInfo.length > 0 ? `<div class="text-xs text-indigo-600 font-bold mb-2"><i class="fas fa-map-marker-alt mr-1"></i>${contentInfo.join(' / ')}</div>` : ''}
                     <div class="mobile-card-desc">${log.user_description || '-'}</div>
                     ${descStageId ? `<button onclick="openStageInfoModal(${descStageId})" class="mt-2 inline-flex items-center gap-1.5 bg-blue-50 text-blue-600 border border-blue-200 px-2.5 py-1 rounded-full text-[10px] font-bold hover:bg-blue-100 transition"><i class="fas fa-layer-group text-[9px]"></i>stageId: ${descStageId}</button>` : ''}
+                    ${getDupLinkBadge(log.id)}
                     <div class="mobile-card-meta">
                         <span class="mobile-card-meta-item" title="작성: ${formatKST(log.created_at)}"><i class="fas fa-calendar-alt"></i> ${formatRelativeTime(log.created_at)}</span>
                         ${log.updated_at ? `<span class="mobile-card-meta-item text-blue-500" title="업데이트: ${formatKST(log.updated_at)}"><i class="fas fa-sync-alt"></i> ${formatRelativeTime(log.updated_at)}</span>` : ''}
@@ -2798,10 +2801,10 @@ async function submitEditDesc() {
 }
 
 // 수정 중인 검수를 이미 있는 검수에 합친다: 같은 문제를 본 사람으로 기록하고 이 검수는 지운다
-async function mergeIntoExisting(log, match) {
+async function mergeIntoExisting(log, match, descOverride) {
     if (!log) return;
     if (!confirm(`이 검수는 지우고, 고른 검수(${match.user_name || '-'})에 '같은 문제를 본 사람'으로 기록할까요?`)) return;
-    const desc = document.getElementById('edit-desc-text').value.trim();
+    const desc = descOverride ?? document.getElementById('edit-desc-text').value.trim();
     const { error } = await supabaseClient.from('qa_same_reports').insert([{
         qa_log_id: match.id, user_name: log.user_name, profile_id: log.profile_id || null,
         user_description: desc, image_url: log.image_url || null, device_info: log.device_info || null, ai_reason: match.reason,
@@ -2812,6 +2815,8 @@ async function mergeIntoExisting(log, match) {
     showToast('같은 문제로 기록하고 이 검수는 지웠어요.');
     await invalidateLogsCache();
     closeModal('editDescModal');
+    closeModal('dupLinksModal');
+    dupLinksLoadedAt = 0; // 합친 검수의 연결을 지우게 다시 받는다
     const removed = log.id;
     await applySummaryChange(logs => logs.filter(l => l.id !== removed));
     await fetchLogsCount(true);
@@ -3058,6 +3063,117 @@ function fillDupThumb(slot, url) {
     slot.querySelector('img').onerror = () => slot.classList.add('hidden');
     slot.querySelector('button').onclick = () => openImagePreview(url);
     slot.classList.remove('hidden');
+}
+
+// ---------------- AI 가 같다고 봤는데 '다른 문제'로 올라간 검수 ----------------
+// 검수자가 결과 창을 제대로 안 읽고 넘기는 일이 있다 (2026-12-03 d8f85feb ↔ 225ab389).
+// ai_dup_check.decision = different 이고 후보가 있는 검수를 모아 양쪽(나중 검수·후보로 꼽힌 먼저 검수) 모두에 배지를 단다.
+let dupLinks = new Map();     // id → [{ id: 상대 검수, reason, laterId, earlierId }]
+let dupLinksLoadedAt = 0;
+let dupLinksLoading = null;
+const DUP_LINKS_TTL_MS = 2 * 60 * 1000;
+
+function refreshDupLinksIfStale() {
+    if (dupLinksLoading || Date.now() - dupLinksLoadedAt < DUP_LINKS_TTL_MS) return;
+    dupLinksLoading = loadDupLinks()
+        .then(changed => { if (changed) renderTable(); })
+        .catch(e => console.warn('[같은 문제 후보] 불러오기 실패', e))
+        .finally(() => { dupLinksLoading = null; });
+}
+
+async function loadDupLinks() {
+    const { data, error } = await supabaseClient
+        .from('qa_logs')
+        .select('id,created_at,ai_dup_check')
+        .eq('ai_dup_check->>decision', 'different')
+        .eq('is_delete', false);
+    dupLinksLoadedAt = Date.now();
+    if (error) { console.warn('[같은 문제 후보]', error.message); return false; }
+    const next = new Map();
+    const add = (id, link) => {
+        const list = next.get(id) || [];
+        if (!list.some(l => l.id === link.id)) list.push(link);
+        next.set(id, list);
+    };
+    (data || []).forEach(row => {
+        const cands = (row.ai_dup_check && row.ai_dup_check.candidates) || [];
+        cands.forEach(c => {
+            if (!c || !c.id || c.id === row.id) return;
+            const pair = { laterId: row.id, earlierId: c.id, reason: c.reason || '' };
+            add(row.id, { id: c.id, ...pair });
+            add(c.id, { id: row.id, ...pair });
+        });
+    });
+    const before = JSON.stringify([...dupLinks.entries()]);
+    dupLinks = next;
+    return before !== JSON.stringify([...next.entries()]);
+}
+
+function getDupLinkBadge(logId) {
+    const links = dupLinks.get(logId);
+    if (!links || links.length === 0) return '';
+    return `<button onclick="openDupLinksModal('${logId}')" class="mt-2 inline-flex items-center gap-1.5 bg-amber-50 text-amber-700 border border-amber-300 px-2.5 py-1 rounded-full text-[11px] font-bold hover:bg-amber-100 transition" title="AI가 같은 문제로 본 검수가 있어요">
+        <i class="fas fa-clone text-[10px]"></i>같은 문제 후보 ${links.length}건</button>`;
+}
+
+async function openDupLinksModal(logId) {
+    const links = dupLinks.get(logId) || [];
+    const ids = [logId, ...links.map(l => l.id)];
+    const selfBox = document.getElementById('dup-links-self');
+    const listBox = document.getElementById('dup-links-list');
+    selfBox.innerHTML = '';
+    listBox.innerHTML = '<p class="text-sm text-slate-400 text-center py-8"><i class="fas fa-spinner fa-spin mr-1"></i>불러오는 중…</p>';
+    openModal('dupLinksModal');
+
+    const { data, error } = await supabaseClient
+        .from('qa_logs')
+        .select('id,created_at,user_name,state,user_description,current_scene,current_popup,image_url,is_delete,profile_id,device_info')
+        .in('id', ids);
+    if (error) { listBox.innerHTML = `<p class="text-sm text-red-500">불러오지 못했어요: ${escapeHtml(error.message)}</p>`; return; }
+    const byId = new Map((data || []).map(d => [d.id, d]));
+    const self = byId.get(logId);
+    if (!self) { listBox.innerHTML = '<p class="text-sm text-slate-400">검수를 찾지 못했어요.</p>'; return; }
+
+    selfBox.appendChild(buildDupLinkCard(self, { label: '이 검수' }));
+    listBox.innerHTML = '';
+    const others = links.map(l => ({ link: l, log: byId.get(l.id) })).filter(o => o.log && !o.log.is_delete);
+    if (others.length === 0) {
+        listBox.innerHTML = '<p class="text-sm text-slate-400 text-center py-6">연결된 검수가 모두 지워졌어요.</p>';
+        return;
+    }
+    others.forEach(({ link, log }) => {
+        const later = link.laterId === self.id ? self : log;
+        const earlier = later === self ? log : self;
+        listBox.appendChild(buildDupLinkCard(log, {
+            label: log.id === link.earlierId ? '먼저 올라온 검수' : '나중에 올라온 검수',
+            reason: link.reason,
+            onMerge: () => mergeIntoExisting(later, { id: earlier.id, user_name: earlier.user_name, reason: link.reason }, later.user_description || ''),
+            mergeLabel: `나중 검수(${later.user_name || '-'})를 먼저 검수에 합치기`,
+        }));
+    });
+}
+
+function buildDupLinkCard(log, { label, reason, onMerge, mergeLabel }) {
+    const card = document.createElement('div');
+    card.className = 'bg-white p-4 rounded-xl border border-slate-200 shadow-sm';
+    const where = [log.current_scene, log.current_popup].filter(Boolean).join(' / ');
+    card.innerHTML = `
+        <div class="flex justify-between items-start mb-1 gap-2">
+            <span class="text-sm font-bold text-slate-700"><span class="text-xs font-bold text-slate-400 mr-2">${escapeHtml(label)}</span>${escapeHtml(log.user_name || '-')}</span>
+            ${getStateBadge((log.state || '').trim())}
+        </div>
+        <div class="text-xs text-slate-400 mb-2">${escapeHtml(where)} · ${formatKST(log.created_at)}</div>
+        <p class="text-base text-slate-800 leading-relaxed whitespace-pre-wrap">${escapeHtml(log.user_description || '-')}</p>
+        <div data-thumb class="hidden mt-3"></div>
+        ${reason ? `<p class="text-sm text-indigo-600 mt-3 leading-relaxed">AI: ${escapeHtml(reason)}</p>` : ''}
+        <div class="flex gap-2 mt-3">
+            <button type="button" data-detail class="flex-1 bg-slate-100 text-slate-600 py-2 rounded-lg text-sm font-bold hover:bg-slate-200 transition"><i class="fas fa-search-plus mr-1"></i>자세히</button>
+            ${onMerge ? `<button type="button" data-merge class="flex-[2] bg-amber-500 text-white py-2 rounded-lg text-sm font-bold hover:bg-amber-600 transition">${escapeHtml(mergeLabel)}</button>` : ''}
+        </div>`;
+    if (log.image_url) fillDupThumb(card.querySelector('[data-thumb]'), log.image_url);
+    card.querySelector('[data-detail]').onclick = () => { closeModal('dupLinksModal'); openDetailModal(log.id); };
+    if (onMerge) card.querySelector('[data-merge]').onclick = onMerge;
+    return card;
 }
 
 // 다른 검수의 캡처를 크게 보기만 (교체 버튼 숨김). 작성·수정 창 위에 뜬다
