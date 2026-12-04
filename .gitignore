@@ -56,3 +56,6 @@ tools/stage_audit/out/
 
 # API 호출 지도 중간 산출물
 tools/api_catalog/raw.json
+
+# 검수 책상 ChatGPT 원본 시트 (tools/slice_qa_desk.py 입력, 커밋하지 않음)
+assets/qa-desk/src/

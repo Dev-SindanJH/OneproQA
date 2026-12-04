@@ -1,0 +1,162 @@
+/* =====================================================================
+ * 검수 목록 '검수 책상' (qa-desk.js)
+ * 개구리(개발자) 책상 · 토끼(검수자) · 멀리 수정 확인 더미
+ * 크기는 모두 --u 배율로 맞춘다 (좁은 화면에서 --u 만 줄인다)
+ * 라이트 기본값 + html[data-theme="dark"] 덮어쓰기 — theme-glass.css 규칙을 따른다
+ * ===================================================================== */
+
+.qd-card {
+    --u: 1;
+    --floor: calc(22px * var(--u));
+    position: relative;
+    margin-bottom: 14px;
+    padding: 12px 16px 6px;
+    border-radius: 18px;
+    border: 1px solid var(--glass-line, #e2e8f0);
+    background: var(--glass, #fff);
+    -webkit-backdrop-filter: blur(18px) saturate(140%);
+    backdrop-filter: blur(18px) saturate(140%);
+    box-shadow: var(--shadow, 0 1px 2px rgba(0,0,0,.05));
+    color: var(--text, #0f172a);
+    overflow: hidden;
+}
+
+.qd-head { display: flex; align-items: center; gap: 10px; }
+.qd-title { font-size: 13px; font-weight: 900; white-space: nowrap; }
+.qd-msg { flex: 1; min-width: 0; font-size: 12px; font-weight: 700; color: var(--muted, #64748b); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qd-scope { flex-shrink: 0; font-size: 11px; font-weight: 700; color: var(--muted, #64748b); opacity: .8; }
+.qd-hide {
+    flex-shrink: 0; font-size: 11px; font-weight: 700; color: var(--muted, #64748b);
+    padding: 3px 8px; border-radius: 8px; border: 1px solid var(--line, #e2e8f0); background: transparent; cursor: pointer;
+}
+.qd-hide:hover { color: var(--text, #0f172a); border-color: var(--line-strong, #cbd5e1); }
+
+/* ---------- 무대 ---------- */
+.qd-field { position: relative; height: calc(156px * var(--u)); margin-top: 2px; user-select: none; -webkit-user-select: none; }
+.qd-field img { -webkit-user-drag: none; }
+
+.qd-floor {
+    position: absolute; left: -16px; right: -16px; bottom: 0; height: var(--floor);
+    border-top: 2px solid rgba(148, 163, 184, .35);
+    background: linear-gradient(rgba(148, 163, 184, .14), rgba(148, 163, 184, .04));
+}
+
+.qd-station { position: absolute; bottom: var(--floor); display: flex; align-items: flex-end; }
+.qd-dev     { left: 0; }
+.qd-inspect { left: 47%; gap: calc(6px * var(--u)); }
+.qd-far     { right: 0; bottom: calc(var(--floor) + 8px * var(--u)); gap: calc(2px * var(--u)); }
+
+/* 캐릭터 칸: 그림은 몸 중심을 칸 가운데에 맞춰 놓는다 (qa-desk.js poseStyle) */
+.qd-actor {
+    position: relative; flex-shrink: 0; cursor: pointer;
+    width: calc(64px * var(--u)); height: calc(94px * var(--u));
+    transform-origin: 50% 100%; -webkit-tap-highlight-color: transparent;
+}
+.qd-pose { position: absolute; bottom: 0; width: auto; max-width: none; display: block; transform-origin: 50% 100%; pointer-events: none; }
+.qd-actor[data-qd="dev"] { z-index: 2; }
+.qd-actor[data-qd="inspector"] { width: calc(60px * var(--u)); }
+.qd-main .qd-pose { animation: qd-breathe 2.4s ease-in-out infinite; }
+
+/* 조연: 조건이 맞을 때만 퐁 하고 나타난다 */
+.qd-extra { width: calc(54px * var(--u)); height: calc(84px * var(--u)); animation: qd-pop .45s cubic-bezier(.3, 1.6, .5, 1); }
+.qd-extra.off { display: none; }
+.qd-cat  { margin-right: calc(-6px * var(--u)); }
+.qd-bear, .qd-yellow { position: absolute; bottom: var(--floor); left: 34%; }
+.qd-fox  { width: calc(48px * var(--u)); height: calc(72px * var(--u)); }
+
+/* 책상 + 수정 필요 더미 */
+.qd-desk { position: relative; margin-left: calc(-12px * var(--u)); }
+.qd-desk-img { display: block; max-width: none; }
+.qd-pile.qd-pile-need { position: absolute; left: 70%; bottom: 74%; translate: -50% 0; }
+
+/* 서류더미 */
+.qd-pile {
+    position: relative; flex-shrink: 0; cursor: pointer;
+    display: flex; justify-content: center; align-items: flex-end;
+    min-width: calc(46px * var(--u)); min-height: calc(8px * var(--u));
+    transform-origin: 50% 100%;
+}
+.qd-pile-img { display: block; max-width: none; }
+.qd-pile.empty::before {
+    content: ''; width: calc(42px * var(--u)); height: calc(9px * var(--u)); border-radius: 50%;
+    border: 1.5px dashed var(--line-strong, #cbd5e1);
+}
+.qd-pile.thud { animation: qd-thud .35s ease-out; }
+
+/* 더미 이름표: 더미 바로 아래 */
+.qd-tag {
+    position: absolute; top: calc(100% + 2px * var(--u)); left: 50%; transform: translateX(-50%);
+    white-space: nowrap; line-height: 1.2;
+    font-size: calc(11px * var(--u) + 1px); font-weight: 800; color: var(--muted, #64748b);
+    padding: 1px 7px; border-radius: 999px;
+    background: var(--glass-strong, rgba(255,255,255,.9)); border: 1px solid var(--line, #e2e8f0);
+}
+.qd-tag b { font-weight: 900; font-variant-numeric: tabular-nums; }
+.qd-tag-need b  { color: #e11d48; }
+.qd-tag-fixed b { color: #d97706; }
+.qd-tag-done b  { color: #059669; }
+/* 책상 위 더미 이름표는 책상 앞판에 붙인다 */
+.qd-pile-need .qd-tag { top: calc(100% + 10px * var(--u)); }
+
+/* 날아가는 종이 */
+.qd-paper {
+    position: absolute; left: 0; top: 0; z-index: 5; pointer-events: none;
+    width: calc(24px * var(--u)); height: auto; max-width: none;
+}
+
+/* 터치 반응: 말풍선 + 반짝이 */
+.qd-actor.hop    { animation: qd-hop .5s cubic-bezier(.3, 1.6, .5, 1); }
+.qd-actor.wiggle { animation: qd-wiggle .6s ease-in-out; }
+.qd-actor.stamp  { animation: qd-stamp .4s ease-out; }
+.qd-bubble {
+    position: absolute; left: 50%; bottom: calc(100% + 2px); z-index: 6;
+    padding: 4px 9px; border-radius: 10px; white-space: nowrap; line-height: 1.3;
+    font-size: 11px; font-weight: 800; color: var(--text, #0f172a);
+    background: var(--glass-strong, #fff); border: 1px solid var(--line-strong, #cbd5e1);
+    box-shadow: 0 4px 12px rgba(15, 23, 42, .12);
+    pointer-events: none;
+    animation: qd-bubble 1.8s ease-out forwards;
+}
+.qd-bubble::after {
+    content: ''; position: absolute; left: 50%; top: 100%; margin-left: -5px;
+    border: 5px solid transparent; border-top-color: var(--line-strong, #cbd5e1);
+}
+.qd-sparkle {
+    position: absolute; z-index: 6; font-size: 14px; line-height: 1; pointer-events: none;
+    transform: translate(-50%, -50%); opacity: 0;
+    animation: qd-sparkle .9s ease-out forwards;
+}
+
+/* 접힌 상태 */
+.qd-card.collapsed .qd-field { display: none; }
+.qd-card.collapsed { padding-bottom: 12px; }
+
+/* ---------- 애니메이션 ---------- */
+@keyframes qd-breathe { 50% { transform: scale(1.015, .985); } }
+@keyframes qd-pop     { from { transform: scale(.3); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+@keyframes qd-thud    { 30% { transform: scale(1.08, .9); } 65% { transform: scale(.97, 1.04); } }
+@keyframes qd-stamp   { 35% { transform: translateY(calc(5px * var(--u))) scale(1.05, .92); } }
+@keyframes qd-hop     { 0% { transform: translateY(0) scale(1, 1); } 20% { transform: translateY(0) scale(1.08, .9); } 50% { transform: translateY(-16px) scale(.95, 1.06); } 80% { transform: translateY(0) scale(1.06, .94); } 100% { transform: translateY(0) scale(1, 1); } }
+@keyframes qd-wiggle  { 0%, 100% { transform: rotate(0); } 20% { transform: rotate(-6deg) scale(1.04); } 40% { transform: rotate(5deg); } 60% { transform: rotate(-3deg); } 80% { transform: rotate(2deg); } }
+@keyframes qd-bubble  { 0% { opacity: 0; transform: translate(-50%, 6px) scale(.8); } 12% { opacity: 1; transform: translate(-50%, 0) scale(1); } 80% { opacity: 1; transform: translate(-50%, 0); } 100% { opacity: 0; transform: translate(-50%, -6px); } }
+@keyframes qd-sparkle { 0% { opacity: 0; transform: translate(-50%, -50%) scale(.5); } 20% { opacity: 1; } 100% { opacity: 0; transform: translate(calc(-50% + var(--dx, 0px)), calc(-50% - 34px)) scale(1.2); } }
+
+@media (prefers-reduced-motion: reduce) {
+    .qd-main .qd-pose, .qd-extra, .qd-pile.thud,
+    .qd-actor.hop, .qd-actor.wiggle, .qd-actor.stamp { animation: none; }
+}
+
+/* ---------- 좁은 화면 ---------- */
+@media (max-width: 640px) {
+    .qd-card { --u: .64; padding: 10px 12px 4px; }
+    .qd-msg, .qd-scope { display: none; }
+    .qd-extra { display: none; }  /* 좁은 화면은 주연과 더미만 */
+    .qd-inspect { left: 42%; }
+    .qd-tag { padding: 0 5px; }
+}
+
+/* ---------- 다크 ---------- */
+html[data-theme="dark"] .qd-floor { border-top-color: rgba(148, 163, 184, .22); background: linear-gradient(rgba(148, 163, 184, .08), transparent); }
+html[data-theme="dark"] .qd-tag-need b  { color: #fb7185; }
+html[data-theme="dark"] .qd-tag-fixed b { color: #fbbf24; }
+html[data-theme="dark"] .qd-tag-done b  { color: #34d399; }
