@@ -236,15 +236,19 @@
         img.src = IMG(`paper_${kind}`);
         img.alt = '';
         fld.appendChild(img);
-        const lift = Math.max(30, Math.abs(to.x - from.x) * 0.35);
+        // 포물선 꼭대기: 거리에 비례하되 높이는 상한을 두고, 무대(qdField) 위쪽 밖으로는 나가지 않게
+        // (화면이 넓을수록 거리가 길어져 너무 높이 던지던 문제)
+        const dx = Math.abs(to.x - from.x);
+        const peakY = Math.max(20, Math.min(from.y, to.y) - Math.min(Math.max(24, dx * 0.35), 60));
+        const duration = Math.min(1400, 800 + dx * 0.6); // 먼 거리는 조금 더 천천히
         const spin = (to.x > from.x ? 1 : -1) * (300 + Math.random() * 200);
         const anim = img.animate([
             { transform: `translate(${from.x}px, ${from.y}px) translate(-50%, -50%) rotate(0deg) scale(.7)`, opacity: 0 },
             { opacity: 1, offset: 0.08 },
-            { transform: `translate(${(from.x + to.x) / 2}px, ${Math.min(from.y, to.y) - lift}px) translate(-50%, -50%) rotate(${spin / 2}deg) scale(1)`, offset: 0.5 },
+            { transform: `translate(${(from.x + to.x) / 2}px, ${peakY}px) translate(-50%, -50%) rotate(${spin / 2}deg) scale(1)`, offset: 0.5 },
             { transform: `translate(${to.x}px, ${to.y}px) translate(-50%, -50%) rotate(${spin}deg) scale(.85)`, opacity: 1, offset: 0.92 },
             { transform: `translate(${to.x}px, ${to.y + 4}px) translate(-50%, -50%) rotate(${spin}deg) scale(.8)`, opacity: 0 },
-        ], { duration: 950, easing: 'cubic-bezier(.35, .1, .4, 1)' });
+        ], { duration, easing: 'cubic-bezier(.35, .1, .4, 1)' });
         anim.onfinish = () => { img.remove(); onLand?.(); };
     }
 
