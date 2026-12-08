@@ -80,6 +80,10 @@
                     <i class="fas fa-trophy nav-icon" aria-hidden="true"></i>
                     <span class="nav-label">랭킹</span>
                 </button>
+                <button onclick="openKnownAnswersModal()" id="nav-knownanswers" class="nav-item" title="오해 안내: 오류가 아닌데 반복되는 질문에 AI 가 먼저 답해요">
+                    <i class="fas fa-lightbulb nav-icon" aria-hidden="true"></i>
+                    <span class="nav-label">오해 안내</span>
+                </button>
                 <button onclick="showSection('accounts')" id="nav-accounts" class="nav-item" title="검수 계정 관리">
                     <i class="fas fa-user-shield nav-icon" aria-hidden="true"></i>
                     <span class="nav-label">검수 계정 관리</span>
@@ -1466,6 +1470,56 @@
             <div class="p-5 bg-slate-50 border-t flex justify-end gap-3 flex-shrink-0">
                 <button onclick="closeModal('writeModal')" class="bg-slate-200 text-slate-600 px-7 py-2.5 rounded-xl font-bold hover:bg-slate-300 transition text-base">취소</button>
                 <button onclick="submitNewLog()" id="write-submit-btn" class="bg-blue-600 text-white px-9 py-2.5 rounded-xl font-bold hover:bg-blue-700 transition text-base shadow">등록하기</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="knownAnswersModal" class="hidden fixed inset-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4" style="z-index: 100002;">
+        <div class="bg-white rounded-2xl w-full max-w-5xl max-h-[90vh] flex flex-col overflow-hidden shadow-2xl animate-in fade-in zoom-in duration-200">
+            <div class="p-6 border-b bg-amber-50 relative flex-shrink-0">
+                <h3 class="text-lg font-black text-amber-800"><i class="fas fa-lightbulb mr-2"></i>오해 안내</h3>
+                <p class="text-sm text-amber-700 mt-1">오류가 아닌데 같은 질문이 반복되는 것을 적어 두면, 검수를 보내기 전에 AI가 해당하는지 보고 이 설명을 먼저 보여 줘요. 보낼지는 검수자가 정해요.</p>
+                <button onclick="closeModal('knownAnswersModal')" class="absolute top-6 right-6 text-gray-400 hover:text-red-500 transition text-lg">&times;</button>
+            </div>
+            <div class="flex flex-1 min-h-0">
+                <div class="w-1/2 p-6 overflow-y-auto border-r">
+                    <h4 class="text-xs font-black text-slate-500 uppercase mb-3 tracking-widest">등록한 안내</h4>
+                    <div id="ka-list" class="space-y-3"></div>
+                </div>
+                <div class="w-1/2 p-6 overflow-y-auto bg-slate-50 space-y-3">
+                    <h4 id="ka-form-title" class="text-xs font-black text-slate-500 uppercase tracking-widest">새 안내 추가</h4>
+                    <input type="hidden" id="ka-id">
+                    <div>
+                        <label class="block text-xs font-bold text-slate-500 mb-1">이름</label>
+                        <input id="ka-title" class="w-full bg-white border border-gray-200 rounded-lg p-2.5 text-sm" placeholder="예) 결제 화면 상품 이름·가격은 스토어 값">
+                    </div>
+                    <div class="flex gap-2">
+                        <div class="flex-1">
+                            <label class="block text-xs font-bold text-slate-500 mb-1">씬 (코드명)</label>
+                            <input id="ka-scene" class="w-full bg-white border border-gray-200 rounded-lg p-2.5 text-sm" placeholder="예) InAppPurchaseScene">
+                        </div>
+                        <div class="flex-1">
+                            <label class="block text-xs font-bold text-slate-500 mb-1">팝업 (코드명, 선택)</label>
+                            <input id="ka-popup" class="w-full bg-white border border-gray-200 rounded-lg p-2.5 text-sm" placeholder="비우면 씬 전체">
+                        </div>
+                    </div>
+                    <div>
+                        <label class="block text-xs font-bold text-slate-500 mb-1">해당 범위 (AI 가 고르는 기준 — 어느 요소의 어떤 증상인지, 해당하지 않는 경우도)</label>
+                        <textarea id="ka-target" class="w-full h-28 bg-white border border-gray-200 rounded-lg p-2.5 text-sm resize-none leading-relaxed" placeholder="예) 상품 카드의 상품 이름·가격이 앱 언어와 다른 언어·통화로 보인다는 검수. 카드 밖 고정 문구가 번역 안 된 것은 해당하지 않음"></textarea>
+                    </div>
+                    <div>
+                        <label class="block text-xs font-bold text-slate-500 mb-1">검수자에게 보여 줄 설명</label>
+                        <textarea id="ka-explanation" class="w-full h-32 bg-white border border-gray-200 rounded-lg p-2.5 text-sm resize-none leading-relaxed"></textarea>
+                    </div>
+                    <div>
+                        <label class="block text-xs font-bold text-slate-500 mb-1">예전 검수 id (선택, 쉼표로 구분)</label>
+                        <input id="ka-example-ids" class="w-full bg-white border border-gray-200 rounded-lg p-2.5 text-sm">
+                    </div>
+                    <div class="flex justify-end gap-2 pt-1">
+                        <button onclick="resetKnownAnswerForm()" class="bg-slate-200 text-slate-600 px-5 py-2 rounded-xl font-bold hover:bg-slate-300 transition text-sm">비우기</button>
+                        <button onclick="saveKnownAnswer()" id="ka-save-btn" class="bg-amber-500 text-white px-7 py-2 rounded-xl font-bold hover:bg-amber-600 transition text-sm shadow">추가</button>
+                    </div>
+                </div>
             </div>
         </div>
     </div>

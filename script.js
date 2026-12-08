@@ -2267,6 +2267,20 @@ async function openDetailModal(logId) {
     }
     fixBadgeEl.innerHTML = getFixVerifyBadge(log);
 
+    // AI 가 오해 안내를 보여 줬는데도 올린 검수 — 개발자가 '이미 안내한 건'인지 바로 알게
+    let knownBadgeEl = document.getElementById('modal-known-badge');
+    if (!knownBadgeEl) {
+        knownBadgeEl = document.createElement('div');
+        knownBadgeEl.id = 'modal-known-badge';
+        fixBadgeEl.insertAdjacentElement('afterend', knownBadgeEl);
+    }
+    const seenKnown = log.ai_dup_check && log.ai_dup_check.known;
+    knownBadgeEl.innerHTML = seenKnown ? `
+        <div class="mt-3 bg-amber-50 border border-amber-300 rounded-lg p-3 text-sm text-amber-900 leading-relaxed">
+            <i class="fas fa-lightbulb mr-1"></i><b>오해 안내를 보고도 올린 검수</b> · ${escapeHtml(seenKnown.title || '')}
+            ${seenKnown.reason ? `<div class="text-indigo-600 mt-1">AI: ${escapeHtml(seenKnown.reason)}</div>` : ''}
+        </div>` : '';
+
     // 상태별 액션 버튼 생성
     const actionButtonsContainer = document.getElementById('modal-action-buttons');
     const currentState = (log.state || log.status || '').trim();
@@ -2288,6 +2302,10 @@ async function openDetailModal(logId) {
             <button onclick="directUpdateStateFromModal('${log.id}', '수정 완료')" class="bg-blue-600 text-white px-5 py-2 rounded-xl font-bold hover:bg-blue-700 transition text-sm shadow-md"><i class="fas fa-check mr-1"></i>수정 완료</button>
             <button onclick="directUpdateStateFromModal('${log.id}', '서버 수정 요청')" class="bg-purple-500 text-white px-5 py-2 rounded-xl font-bold hover:bg-purple-600 transition text-sm shadow-md"><i class="fas fa-server mr-1"></i>서버 수정 요청</button>
         `;
+    }
+    // 오류가 아닌데 반복되는 질문이면 오해 안내로 등록 (다음부터 보내기 전에 AI 가 먼저 설명한다)
+    if (document.getElementById('knownAnswersModal')) {
+        actionButtonsHtml += `<button onclick="openKnownAnswersFromLog('${log.id}')" class="bg-amber-500 text-white px-5 py-2 rounded-xl font-bold hover:bg-amber-600 transition text-sm shadow-md" title="오류가 아닌데 같은 질문이 반복되면 등록해 두세요. 다음부터 검수를 보내기 전에 AI 가 이 설명을 먼저 보여 줘요"><i class="fas fa-lightbulb mr-1"></i>오해 안내로 등록</button>`;
     }
     actionButtonsContainer.innerHTML = actionButtonsHtml;
 
@@ -2753,9 +2771,13 @@ async function submitEditDesc() {
     const btn = document.getElementById('edit-desc-submit-btn');
     const update = { user_description: desc };
 
+    let knownSent = null; // 오해 안내를 보고도 저장하면 저장 후 qa_known_hits 에 sent
     if (editDup && editDup.text === desc) {
         // 결과를 보고 '다른 문제'로 저장 (확인 실패 후 다시 누른 거면 판정 기록 없이)
-        if (!editDup.failed) update.ai_dup_check = buildAiDupRecord(editDup);
+        if (!editDup.failed) {
+            update.ai_dup_check = buildAiDupRecord(editDup);
+            knownSent = editDup.known || null;
+        }
     } else if (log && desc !== (log.user_description || '').trim() && isDupCheckable(desc)) {
         btn.innerText = 'AI 중복 확인 중...'; btn.disabled = true;
         const result = await requestAiDupCheck({
@@ -2774,12 +2796,13 @@ async function submitEditDesc() {
             btn.innerText = '확인 없이 저장';
             return;
         }
-        if (result.matches.length > 0) {
+        if (result.matches.length > 0 || result.known) {
             editDup = { text: desc, ...result };
-            document.getElementById('edit-dup-title').innerText = '같은 문제 검수가 이미 있어요';
-            renderDupMatches('edit-dup-list', result.matches, (m) => mergeIntoExisting(log, m));
+            document.getElementById('edit-dup-title').innerText = result.known ? DUP_KNOWN_TITLE : '같은 문제 검수가 이미 있어요';
+            renderDupMatches('edit-dup-list', result.matches, (m) => mergeIntoExisting(log, m),
+                result.known, (k) => resolveEditByKnown(log, k));
             document.getElementById('edit-dup-area').classList.remove('hidden');
-            btn.innerText = '다른 문제예요 · 저장';
+            btn.innerText = dupSendLabel(editDup, '저장');
             return;
         }
     }
@@ -2794,11 +2817,35 @@ async function submitEditDesc() {
     if (error) {
         alert('실패: ' + error.message);
     } else {
+        if (knownSent && log) recordKnownHit(knownSent, 'sent', {
+            qaLogId: id, author: log.user_name, desc, imageUrl: log.image_url,
+            scene: log.current_scene, popup: log.current_popup, deviceInfo: log.device_info,
+        });
         showToast('수정되었습니다.');
         await invalidateLogsCache(); // 캐시 무효화
         closeModal('editDescModal');
         await fetchLogs(true); // 현재 페이지 갱신
     }
+}
+
+// 수정 중인 검수가 오해 안내로 해결됨: 안내를 본 기록을 남기고 이 검수는 지운다 (앱에서 '.' 로 먼저 보낸 검수)
+async function resolveEditByKnown(log, known) {
+    if (!log) return;
+    if (!confirm('안내를 보고 해결한 것으로 기록하고, 이 검수는 지울까요?')) return;
+    const desc = document.getElementById('edit-desc-text').value.trim();
+    await recordKnownHit(known, 'resolved', {
+        qaLogId: log.id, author: log.user_name, desc, imageUrl: log.image_url,
+        scene: log.current_scene, popup: log.current_popup, deviceInfo: log.device_info,
+    });
+    const { error } = await supabaseClient.from('qa_logs').update({ is_delete: true, user_description: desc }).eq('id', log.id);
+    if (error) return alert('기록했지만 이 검수를 지우지 못했어요: ' + error.message);
+    showToast('안내로 해결한 것으로 기록하고 이 검수는 지웠어요.');
+    await invalidateLogsCache();
+    closeModal('editDescModal');
+    const removed = log.id;
+    await applySummaryChange(logs => logs.filter(l => l.id !== removed));
+    await fetchLogsCount(true);
+    await fetchLogs(true);
 }
 
 // 수정 중인 검수를 이미 있는 검수에 합친다: 같은 문제를 본 사람으로 기록하고 이 검수는 지운다
@@ -3001,7 +3048,11 @@ async function requestAiDupCheck({ description, scene, popup, imageUrl, deviceIn
             });
             const data = await res.json().catch(() => null);
             if (!res.ok || !data) { console.warn('[AI 중복 확인] 실패', res.status, data); return null; }
-            return { matches: Array.isArray(data.matches) ? data.matches : [], model: data.model };
+            return {
+                matches: Array.isArray(data.matches) ? data.matches : [], model: data.model,
+                // 알려진 오해 안내 (qa_known_answers). 함수 재배포 전 응답에는 없다
+                known: data.known && data.known.id && data.known.explanation ? data.known : null,
+            };
         } finally { clearTimeout(timer); }
     } catch (e) {
         console.warn('[AI 중복 확인] 실패', e);
@@ -3015,14 +3066,57 @@ function buildAiDupRecord(dup) {
         decision: 'different',
         candidates: dup.matches.map(m => ({ id: m.id, reason: m.reason })),
         model: dup.model, checked_at: new Date().toISOString(), source: 'web',
+        ...(dup.known ? { known: { id: dup.known.id, title: dup.known.title, reason: dup.known.reason } } : {}),
     };
+}
+
+// ---------------- 알려진 오해 안내 (qa_known_answers) ----------------
+// 오류가 아닌데 같은 질문이 계속 올라오는 것(예: 결제 화면 상품 이름은 스토어 값)을 [오해 안내]에 적어 두면
+// qa-dup-check 가 같은 호출에서 판정해 known 으로 돌려준다. 결과 목록 맨 위에 안내 카드를 보이고 검수자가 고른다:
+//   [이 설명으로 해결됐어요] → 검수를 올리지 않고(수정 중이면 이 검수를 지우고) qa_known_hits 에 resolved
+//   [그래도 등록/저장]      → 평소처럼 올리고 ai_dup_check.known + qa_known_hits 에 sent
+const DUP_KNOWN_TITLE = '오류가 아니라 앱 구조 때문일 수 있어요';
+
+// 결과 버튼 글자: 안내만 있으면 '그래도 …', 같은 검수 후보가 있으면 '다른 문제예요 · …'
+function dupSendLabel(dup, verb) {
+    if (!dup) return null;
+    if (dup.failed) return `확인 없이 ${verb}`;
+    return dup.known && dup.matches.length === 0 ? `그래도 ${verb}` : `다른 문제예요 · ${verb}`;
+}
+
+function renderKnownCard(box, known, onResolved) {
+    const card = document.createElement('div');
+    card.className = 'bg-amber-50 p-4 rounded-xl border border-amber-300 shadow-sm';
+    card.innerHTML = `
+        <div class="flex justify-between items-start mb-2 gap-2">
+            <span class="text-sm font-bold text-amber-800"><i class="fas fa-lightbulb mr-1"></i>${escapeHtml(DUP_KNOWN_TITLE)}</span>
+            <span class="text-xs font-bold px-2 py-0.5 rounded-full bg-amber-200 text-amber-800 flex-shrink-0">오해 안내</span>
+        </div>
+        <p class="text-sm font-bold text-slate-700 mb-1">${escapeHtml(known.title || '')}</p>
+        <p class="text-base text-slate-800 leading-relaxed whitespace-pre-wrap">${escapeHtml(known.explanation || '')}</p>
+        ${known.reason ? `<p class="text-sm text-indigo-600 mt-3 leading-relaxed">AI: ${escapeHtml(known.reason)}</p>` : ''}
+        <button type="button" class="mt-3 w-full bg-amber-500 text-white py-2.5 rounded-lg text-base font-bold hover:bg-amber-600 transition">이 설명으로 해결됐어요</button>`;
+    card.querySelector('button').onclick = () => onResolved(known);
+    box.appendChild(card);
+}
+
+// 안내를 본 기록 (몇 번 같은 질문을 막았는지). 실패해도 검수 흐름은 막지 않는다
+async function recordKnownHit(known, decision, { qaLogId, author, desc, imageUrl, scene, popup, deviceInfo } = {}) {
+    const { error } = await supabaseClient.from('qa_known_hits').insert([{
+        known_id: known.id, decision, source: 'web', qa_log_id: qaLogId || null,
+        user_name: author || null, user_description: desc || null, image_url: imageUrl || null,
+        current_scene: scene || null, current_popup: popup || null, device_info: deviceInfo || null, ai_reason: known.reason || null,
+    }]);
+    if (error) console.warn('[오해 안내] 기록 실패', error.message);
+    return !error;
 }
 
 // 결과 카드: 작성자·상태·기존 내용·캡처 미리보기(누르면 크게)·AI 가 같다고 본 이유 + [이거랑 같아요]
 // 캡처 주소는 함수 응답(image_url)에 없으면 qa_logs 에서 한 번에 받아 채운다 (함수 재배포 전 응답에는 없음)
-function renderDupMatches(containerId, matches, onSame) {
+function renderDupMatches(containerId, matches, onSame, known = null, onResolved = null) {
     const box = document.getElementById(containerId);
     box.innerHTML = '';
+    if (known && onResolved) renderKnownCard(box, known, onResolved); // 안내 카드는 맨 위
     const thumbs = new Map(); // id → 미리보기 칸
     matches.forEach(m => {
         const card = document.createElement('div');
@@ -3259,9 +3353,13 @@ async function submitNewLog() {
             logData.current_scene = codeName;
         }
 
+        let knownSent = null; // 오해 안내를 보고도 등록하면 등록 후 qa_known_hits 에 sent
         if (writeDup && writeDup.text === desc && writeDup.location === codeName) {
             // 결과를 보고 '다른 문제'로 등록 (확인 실패 후 다시 누른 거면 판정 기록 없이)
-            if (!writeDup.failed) logData.ai_dup_check = buildAiDupRecord(writeDup);
+            if (!writeDup.failed) {
+                logData.ai_dup_check = buildAiDupRecord(writeDup);
+                knownSent = writeDup.known || null;
+            }
         } else if (isDupCheckable(desc)) {
             btn.innerText = 'AI 중복 확인 중...';
             document.getElementById('similar-list').innerHTML = '<p class="text-sm text-indigo-500 text-center py-10"><i class="fas fa-spinner fa-spin mr-1"></i> 같은 문제 검수가 있는지 확인하고 있어요…</p>';
@@ -3276,14 +3374,16 @@ async function submitNewLog() {
                 keepButtonLabel = true;
                 return;
             }
-            if (result.matches.length > 0) {
+            if (result.matches.length > 0 || result.known) {
                 writeDup = { text: desc, location: codeName, ...result };
-                renderDupMatches('similar-list', result.matches, (m) => recordSameAsExisting(m, author, desc, imageUrl));
-                btn.innerText = '다른 문제예요 · 등록';
+                renderDupMatches('similar-list', result.matches, (m) => recordSameAsExisting(m, author, desc, imageUrl),
+                    result.known, (k) => resolveWriteByKnown(k, { author, desc, imageUrl, scene: logData.current_scene, popup: logData.current_popup }));
+                btn.innerText = dupSendLabel(writeDup, '등록');
                 keepButtonLabel = true;
                 return;
             }
             document.getElementById('similar-list').innerHTML = '<p class="text-sm text-green-500 font-bold text-center py-10"><i class="fas fa-check-circle mr-1"></i> 같은 문제 검수가 없어요.</p>';
+            writeDup = null;
             btn.innerText = '업로드중...';
         }
 
@@ -3300,6 +3400,10 @@ async function submitNewLog() {
         }
 
         if (error) throw error;
+        if (knownSent) recordKnownHit(knownSent, 'sent', {
+            qaLogId: inserted && inserted[0] && inserted[0].id, author, desc, imageUrl,
+            scene: logData.current_scene, popup: logData.current_popup,
+        });
         showToast('검수 내용이 등록되었습니다.');
         await invalidateLogsCache(); // 캐시 무효화
         closeModal('writeModal');
@@ -3309,9 +3413,16 @@ async function submitNewLog() {
     } catch (e) {
         showToast('실패: ' + e.message, 'error');
     } finally {
-        if (!keepButtonLabel) btn.innerText = !writeDup ? '등록하기' : writeDup.failed ? '확인 없이 등록' : '다른 문제예요 · 등록';
+        if (!keepButtonLabel) btn.innerText = dupSendLabel(writeDup, '등록') || '등록하기';
         btn.disabled = false;
     }
+}
+
+// 오해 안내로 해결: 새 검수를 만들지 않고 안내를 본 기록만 남긴다
+async function resolveWriteByKnown(known, info) {
+    await recordKnownHit(known, 'resolved', info);
+    showToast('안내를 보고 해결한 것으로 기록했어요. 새 검수는 만들지 않았어요.');
+    closeModal('writeModal');
 }
 
 // 새 검수 없이 고른 검수에 "같은 문제를 본 사람"으로 기록
@@ -5345,4 +5456,129 @@ function renderRankingData(data, maintenance, size) {
     // 상위 N% 로 찾은 행이 이 페이지에 있으면 화면에 보이도록 스크롤
     const targetRow = document.getElementById('rk-target-row');
     if (targetRow) targetRow.scrollIntoView({ block: 'center', behavior: 'smooth' });
+}
+
+// ---------------- [오해 안내] 관리 (qa_known_answers) ----------------
+// 항목의 '해당 범위'는 AI 가 고를지 말지 판단하는 글이다. 요소와 증상을 좁게 쓰고, 해당하지 않는 경우도 적어 두면 오판이 준다.
+// 함수는 1분 동안 목록을 재사용하므로 고친 내용은 최대 1분 뒤부터 반영된다.
+let knownAnswersCache = [];
+
+async function openKnownAnswersModal(prefill = null) {
+    resetKnownAnswerForm(prefill);
+    openModal('knownAnswersModal');
+    await loadKnownAnswersList();
+}
+
+async function openKnownAnswersFromLog(logId) {
+    const log = await findLogById(logId);
+    if (!log) return;
+    closeModal('detailModal');
+    await openKnownAnswersModal({
+        scene: log.current_scene || '', popup: log.current_popup || '',
+        explanation: log.developer_comment || '', exampleIds: [log.id],
+        target: log.user_description ? `예) ${log.user_description}` : '',
+    });
+}
+
+function resetKnownAnswerForm(prefill = null) {
+    const p = prefill || {};
+    document.getElementById('ka-id').value = '';
+    document.getElementById('ka-title').value = p.title || '';
+    document.getElementById('ka-scene').value = p.scene || '';
+    document.getElementById('ka-popup').value = p.popup || '';
+    document.getElementById('ka-target').value = p.target || '';
+    document.getElementById('ka-explanation').value = p.explanation || '';
+    document.getElementById('ka-example-ids').value = (p.exampleIds || []).join(', ');
+    document.getElementById('ka-form-title').innerText = '새 안내 추가';
+    document.getElementById('ka-save-btn').innerText = '추가';
+}
+
+async function loadKnownAnswersList() {
+    const list = document.getElementById('ka-list');
+    list.innerHTML = '<p class="text-sm text-slate-400 text-center py-6"><i class="fas fa-spinner fa-spin mr-1"></i> 불러오는 중…</p>';
+    const [{ data, error }, { data: hits }] = await Promise.all([
+        supabaseClient.from('qa_known_answers').select('*').order('created_at', { ascending: true }),
+        supabaseClient.from('qa_known_hits').select('known_id,decision').limit(5000),
+    ]);
+    if (error) {
+        list.innerHTML = `<p class="text-sm text-red-500 text-center py-6">불러오지 못했어요: ${escapeHtml(error.message)}<br>supabase/sql/qa_known_answers_setup.sql 을 먼저 실행해야 해요.</p>`;
+        return;
+    }
+    knownAnswersCache = data || [];
+    const counts = new Map();
+    (hits || []).forEach(h => {
+        const c = counts.get(h.known_id) || { resolved: 0, sent: 0 };
+        c[h.decision] = (c[h.decision] || 0) + 1;
+        counts.set(h.known_id, c);
+    });
+    if (knownAnswersCache.length === 0) {
+        list.innerHTML = '<p class="text-sm text-slate-400 italic text-center py-6">아직 등록한 안내가 없어요.</p>';
+        return;
+    }
+    list.innerHTML = knownAnswersCache.map(k => {
+        const c = counts.get(k.id) || { resolved: 0, sent: 0 };
+        const where = [k.scene, k.popup && '팝업 ' + k.popup].filter(Boolean).join(' / ') || '모든 화면';
+        return `
+        <div class="p-4 rounded-xl border ${k.active ? 'bg-white border-slate-200' : 'bg-slate-100 border-slate-200 opacity-60'}">
+            <div class="flex justify-between items-start gap-2 mb-1">
+                <span class="text-sm font-bold text-slate-800">${escapeHtml(k.title)}</span>
+                <span class="text-xs text-slate-500 flex-shrink-0" title="해결됐어요 / 그래도 올림">해결 ${c.resolved} · 그래도 ${c.sent}</span>
+            </div>
+            <div class="text-xs text-slate-400 mb-2">${escapeHtml(where)}${k.active ? '' : ' · 꺼짐'}</div>
+            <p class="text-sm text-slate-700 leading-relaxed whitespace-pre-wrap">${escapeHtml(k.explanation)}</p>
+            <div class="flex gap-2 mt-3">
+                <button type="button" onclick="editKnownAnswer('${k.id}')" class="text-xs font-bold px-3 py-1.5 rounded-lg bg-slate-200 text-slate-700 hover:bg-slate-300">수정</button>
+                <button type="button" onclick="toggleKnownAnswer('${k.id}', ${!k.active})" class="text-xs font-bold px-3 py-1.5 rounded-lg ${k.active ? 'bg-red-50 text-red-600 hover:bg-red-100' : 'bg-green-50 text-green-700 hover:bg-green-100'}">${k.active ? '끄기' : '켜기'}</button>
+            </div>
+        </div>`;
+    }).join('');
+}
+
+function editKnownAnswer(id) {
+    const k = knownAnswersCache.find(x => x.id === id);
+    if (!k) return;
+    document.getElementById('ka-id').value = k.id;
+    document.getElementById('ka-title').value = k.title || '';
+    document.getElementById('ka-scene').value = k.scene || '';
+    document.getElementById('ka-popup').value = k.popup || '';
+    document.getElementById('ka-target').value = k.target || '';
+    document.getElementById('ka-explanation').value = k.explanation || '';
+    document.getElementById('ka-example-ids').value = (k.example_ids || []).join(', ');
+    document.getElementById('ka-form-title').innerText = '안내 수정';
+    document.getElementById('ka-save-btn').innerText = '저장';
+}
+
+async function saveKnownAnswer() {
+    const id = document.getElementById('ka-id').value;
+    const row = {
+        title: document.getElementById('ka-title').value.trim(),
+        scene: document.getElementById('ka-scene').value.trim() || null,
+        popup: document.getElementById('ka-popup').value.trim() || null,
+        target: document.getElementById('ka-target').value.trim(),
+        explanation: document.getElementById('ka-explanation').value.trim(),
+        example_ids: document.getElementById('ka-example-ids').value.split(/[\s,]+/).map(s => s.trim()).filter(Boolean),
+        updated_at: new Date().toISOString(),
+    };
+    if (!row.title || !row.target || !row.explanation) return alert('이름, 해당 범위, 설명을 채워 주세요.');
+    if (!row.scene && !row.popup && !confirm('씬·팝업이 비어 있으면 모든 화면의 검수에 이 안내를 판정해요. 이대로 저장할까요?')) return;
+    const btn = document.getElementById('ka-save-btn');
+    btn.disabled = true;
+    let error;
+    if (id) {
+        ({ error } = await supabaseClient.from('qa_known_answers').update(row).eq('id', id));
+    } else {
+        row.created_by = localStorage.getItem('last_qa_author') || null;
+        ({ error } = await supabaseClient.from('qa_known_answers').insert([row]));
+    }
+    btn.disabled = false;
+    if (error) return alert('저장 실패: ' + error.message);
+    showToast(id ? '안내를 고쳤어요. 1분 안에 반영돼요.' : '안내를 추가했어요. 1분 안에 반영돼요.');
+    resetKnownAnswerForm();
+    await loadKnownAnswersList();
+}
+
+async function toggleKnownAnswer(id, active) {
+    const { error } = await supabaseClient.from('qa_known_answers').update({ active, updated_at: new Date().toISOString() }).eq('id', id);
+    if (error) return alert('실패: ' + error.message);
+    await loadKnownAnswersList();
 }
